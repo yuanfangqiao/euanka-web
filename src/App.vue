@@ -20,26 +20,23 @@ import { GUI } from "three/addons/libs/lil-gui.module.min.js";
 
 var screenDom = ref(null);
 var scene, renderer, camera, stats;
-  var model, skeleton, mixer, clock;
+var model, skeleton, mixer, clock;
 
-  const crossFadeControls = [];
+const crossFadeControls = [];
 
-  var idleAction, walkAction, runAction;
-  var idleWeight, walkWeight, runWeight;
-  var actions, settings;
+var idleAction, walkAction, runAction;
+var idleWeight, walkWeight, runWeight;
+var actions, settings;
 
-  var singleStepMode = false;
+var singleStepMode = false;
 
-  var sizeOfNextStep = 0;
+var sizeOfNextStep = 0;
 
 onMounted(() => {
-
   init();
 });
 
 function init() {
-
-
   const container = document.getElementById("container");
 
   camera = new THREE.PerspectiveCamera(
@@ -84,6 +81,7 @@ function init() {
   mesh.receiveShadow = true;
   scene.add(mesh);
 
+  /*
   const loader = new GLTFLoader();
   loader.load("models/gltf/Soldier.glb", function (gltf) {
     model = gltf.scene;
@@ -120,17 +118,67 @@ function init() {
     animate();
   });
 
+  */
+
+  let dracoLoader = new DRACOLoader();
+  dracoLoader.setDecoderPath("./draco/gltf/");
+  dracoLoader.setDecoderConfig({ type: "js" });
+  let gltfLoader = new GLTFLoader();
+  gltfLoader.setDRACOLoader(dracoLoader);
+  gltfLoader.load("./models/gltf/pimon-6.glb", (gltf) => {
+    console.log("gltf:", gltf);
+    scene.add(gltf.scene);
+
+    model = gltf.scene;
+    // 在加载模型后调整模型大小
+    model.scale.set(0.1, 0.1, 0.1); // 例如，将模型缩小10倍
+    scene.add(model);
+
+    // 获取动画
+    const mixer = new THREE.AnimationMixer(model);
+    const clip = gltf.animations[2];
+    const action = mixer.clipAction(clip);
+    action.play();
+
+    model.traverse(function (object) {
+      if (object.isMesh) {
+        object.castShadow = true;
+        //
+        //console.log("object.isMesh:", object.isMesh);
+        //console.log("object:", object);
+      }
+      
+    });
+
+    function animate2() {
+      requestAnimationFrame(animate2);
+      const deltaTime = clock.getDelta();
+      mixer.update(deltaTime);
+      renderer.render(scene, camera);
+    }
+
+    animate2();
+  });
+
   renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(window.devicePixelRatio);
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
   screenDom.value.appendChild(renderer.domElement);
 
+  // 创建辅助坐标轴
+  let axes = new THREE.AxesHelper(5);
+  scene.add(axes);
+  // 添加控制器
+  let control = new OrbitControls(camera, renderer.domElement);
+
   stats = new Stats();
   screenDom.value.appendChild(stats.dom);
 
   window.addEventListener("resize", onWindowResize);
 }
+
+
 
 function createPanel() {
   const panel = new GUI({ width: 310 });

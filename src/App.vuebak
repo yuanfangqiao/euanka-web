@@ -56,6 +56,9 @@ onMounted(() => {
   gltfLoader.load("./assets/robot.glb", (gltf) => {
     scene.add(gltf.scene);
   });
+
+
+
   // 添加直线光
   let light1 = new THREE.DirectionalLight(0xffffff, 0.3);
   light1.position.set(0, 10, 10);
