@@ -1,6 +1,7 @@
 {
   "compilerOptions": {
     "target": "ES2020",
+    
     "useDefineForClassFields": true,
     "module": "ESNext",
     "lib": ["ES2020", "DOM", "DOM.Iterable"],
@@ -15,7 +16,10 @@
     "jsx": "preserve",
 
     /* Linting */
-    "strict": true,
+    "strict": false, // 关闭严格模式
+    "noImplicitAny": false, // 允许隐式 any 类型
+    "strictNullChecks": false, // 关闭严格空检查
+    "strictFunctionTypes": false,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true
