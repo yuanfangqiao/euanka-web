@@ -43,7 +43,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, computed, nextTick, onBeforeUnmount } from 'vue'
+import { ref, reactive, onMounted, watchEffect, onUnmounted, computed, nextTick, onBeforeUnmount } from 'vue'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls'
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader'
@@ -57,6 +57,7 @@ import { GUI } from 'three/addons/libs/lil-gui.module.min.js'
 //import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 // import { initWasmModule, getLipSyncData } from 'rhubarb-lip-sync-wasm/dist/wasm-loader'
 import axios from 'axios'
+import { lipsyncMouthMapping } from '@/constants/visemes-mapping'
 
 import { Buffer } from 'buffer'
 if (typeof window !== 'undefined') window.Buffer = Buffer
@@ -71,6 +72,9 @@ var idleWeight, walkWeight, runWeight
 var actions, settings
 var singleStepMode = false
 var sizeOfNextStep = 0
+// 变形目标
+const meshesWithMorph = ref([])
+const morphValues = reactive({})
 
 // 对话相关
 // 新增语音识别相关
@@ -94,6 +98,10 @@ const socket = ref(null) // WebSocket 实例
 const playerQueue = ref([])
 const playerState = ref(0)
 let audioInterval = null
+// 音频示例
+const audioRef = ref(null)
+// 发音列表
+const phonemesRef = ref(null)
 
 // 显示对话框
 function showDialog(speaker, message) {
@@ -129,11 +137,6 @@ function init() {
   //     e.preventDefault() // 阻止默认滚动行为
   //   }
   // })
-
-  // 创建镜头
-  camera = new THREE.PerspectiveCamera(35, window.innerWidth / window.innerHeight, 1, 75)
-  camera.position.set(0, 1, 3)
-  camera.lookAt(0, 1, 2)
 
   clock = new THREE.Clock()
 
@@ -220,6 +223,13 @@ function init() {
         console.log('Mesh:', object.name)
         console.log('材质参数:', object.material) // 查看材质属性（颜色、贴图等）
         if (object.morphTargetInfluences) {
+          meshesWithMorph.value.push(object)
+          // 不是很理解 首次加载放进去？
+          if (Object.keys(morphValues).length === 0) {
+            Object.keys(object.morphTargetDictionary).forEach((name) => {
+              morphValues[name] = 0
+            })
+          }
           console.log('变形目标:', JSON.stringify(object.morphTargetDictionary)) // 输出形变目标名称
         }
       }
@@ -229,6 +239,7 @@ function init() {
       animationFrameId = requestAnimationFrame(animate)
       const deltaTime = clock.getDelta()
       mixer.update(deltaTime)
+      useFrame()
       renderer.render(scene, camera)
     }
     animate()
@@ -244,14 +255,81 @@ function init() {
   // 创建辅助坐标轴
   let axes = new THREE.AxesHelper(5)
   scene.add(axes)
+
+  // 创建镜头
+  camera = new THREE.PerspectiveCamera(35, window.innerWidth / window.innerHeight, 1, 75)
+  camera.position.set(0, 1, 3)
+  // camera.lookAt(0, 1, 2)
+
   // 添加控制器
-  let control = new OrbitControls(camera, renderer.domElement)
+  let controls = new OrbitControls(camera, renderer.domElement)
+  controls.target.set(0, 0.1, -0.2) // 通过控制器设置目标点
+  controls.update()
+  // camera.lookAt(new THREE.Vector3(0, 1, 2)) // 显式创建 Vector3 对象
 
   stats = new Stats()
   screenDom.value.appendChild(stats.dom)
 
   window.addEventListener('resize', onWindowResize)
 }
+
+// 差值更新
+const lerpMorphTarget = (target, value: number, speed = 0.1) => {
+  meshesWithMorph.value.forEach((mesh) => {
+    if (!mesh.morphTargetDictionary || !mesh.morphTargetInfluences) {
+      return
+    }
+    //console.log('lerpMorphTarget hrese', target)
+    const index = mesh.morphTargetDictionary[target]
+    if (!index) {
+      return
+    }
+    const current = mesh.morphTargetInfluences[index]
+    mesh.morphTargetInfluences[index] = THREE.MathUtils.lerp(current, value, speed)
+  })
+}
+
+// 更新帧动画
+function useFrame() {
+  // todo 眼镜动画
+
+  // TODO 需要面部动画
+
+  // 语音和口型同步
+  const appliedMorphTargets: any[] = []
+  if (phonemesRef.value && playerState.value == 1) {
+    let currentTime = audioRef.value.currentTime
+    for (let i = 0; i < phonemesRef.value.mouthCues.length; i++) {
+      const mouthCue = phonemesRef.value.mouthCues[i]
+      if (currentTime >= mouthCue.start && currentTime <= mouthCue.end) {
+        console.log('current mouth id', mouthCue.value)
+        appliedMorphTargets.push(lipsyncMouthMapping[mouthCue.value])
+        lerpMorphTarget(lipsyncMouthMapping[mouthCue.value], 1, 0.5)
+        break
+      }
+    }
+  }
+
+  // 重置未使用的口型
+  Object.values(lipsyncMouthMapping).forEach((value) => {
+    if (appliedMorphTargets.includes(value)) {
+      return
+    }
+    lerpMorphTarget(value, 0, 0.5)
+  })
+}
+
+// 监听变形值变化, 用不上
+// watchEffect(() => {
+//   meshesWithMorph.value.forEach((mesh) => {
+//     Object.entries(morphValues).forEach(([name, value]) => {
+//       const index = mesh.morphTargetDictionary[name]
+//       if (index !== undefined) {
+//         mesh.morphTargetInfluences[index] = value
+//       }
+//     })
+//   })
+// })
 
 // 语音按钮文本计算属性
 const voiceButtonText = computed(() => {
@@ -498,7 +576,7 @@ const sendAudioData = async (audioBase64) => {
 
 function initPlayer() {
   if (audioInterval) return // 防止重复启动
-  audioInterval = setInterval(() => {
+  audioInterval = setInterval(async () => {
     if (playerQueue.value.length !== 0 && playerState.value === 0) {
       playerState.value = 1
       let msgItem = playerQueue.value.shift()
@@ -509,19 +587,19 @@ function initPlayer() {
       console.log('now player start audioUrl:', audioUrl)
 
       // 获取16k采样率pcm
-      convertWavTo16kHzPCM(audioUrl)
-        .then((pcmData) => {
-          console.log('16kHz PCM 数据:', pcmData)
-          const audioBase64 = int16ArrayToBase64(pcmData)
-          sendAudioData(audioBase64).then()
-        })
-        .catch((error) => {
-          console.error('处理音频时出错:', error)
-        })
+      let pcmData = await convertWavTo16kHzPCM(audioUrl)
+      console.log('16kHz PCM 数据:', pcmData)
+      const audioBase64 = int16ArrayToBase64(pcmData)
+      let lipsyncData = await sendAudioData(audioBase64)
+      console.log('init player lipsyncData', lipsyncData)
+      if (lipsyncData?.mouthCues?.mouthCues && lipsyncData.mouthCues.mouthCues.length > 0) {
+        // 安全访问
+        phonemesRef.value = lipsyncData.mouthCues
+      }
 
-      var player = new Audio(audioUrl)
-      player.play()
-      player.addEventListener('ended', () => {
+      audioRef.value = new Audio(audioUrl)
+      audioRef.value.play()
+      audioRef.value.addEventListener('ended', () => {
         // 当前播放结束
         playerState.value = 0
         console.log('now player end audioUrl:', audioUrl)

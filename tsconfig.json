@@ -22,7 +22,12 @@
     "strictFunctionTypes": false,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
-    "noFallthroughCasesInSwitch": true
+    "noFallthroughCasesInSwitch": true,
+    "baseUrl": ".",
+    "paths": {
+      "@/*": ["src/*"]  // 将 @ 映射到 src 目录
+    }
+    
   },
   "include": ["src/**/*.ts", "src/**/*.tsx", "src/**/*.vue", "src/App.vuebak", "src/App.vuebak2", "src/App.vuebak2"],
   "references": [{ "path": "./tsconfig.node.json" }]
