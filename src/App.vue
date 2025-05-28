@@ -58,6 +58,7 @@ import { GUI } from 'three/addons/libs/lil-gui.module.min.js'
 // import { initWasmModule, getLipSyncData } from 'rhubarb-lip-sync-wasm/dist/wasm-loader'
 import axios from 'axios'
 import { lipsyncMouthMapping } from '@/constants/visemes-mapping'
+import { MicVAD } from '@ricky0123/vad-web'
 
 import { Buffer } from 'buffer'
 if (typeof window !== 'undefined') window.Buffer = Buffer
@@ -102,6 +103,31 @@ let audioInterval = null
 const audioRef = ref(null)
 // 发音列表
 const phonemesRef = ref(null)
+
+// vad
+let myvad = null
+let vadTimer = null // vad定时器，用于检测1s内人声是否停止，1s内停止，可认为是vad误触，直接忽略，1s内未停止，则认为是人声，已自动跳过当前对话
+let audioContext
+const isCalling = defineModel()
+const isReturnError = ref(false)
+let audioChunks = []
+const taskQueue = ref([])
+const running = ref(false)
+let ctrl = new AbortController()
+const audioPlayQueue = ref([])
+const base64List = ref([])
+const playing = ref(false)
+const skipDisabled = ref(true)
+const stop = ref(false)
+const timbre = ref([1])
+const allVoice = ref([])
+const callDisabled = ref(true)
+const outputData = ref([])
+
+// new audio
+let audioWorkletNode
+let audioStrem
+let vadDetecting = false
 
 // 显示对话框
 function showDialog(speaker, message) {
@@ -273,6 +299,454 @@ function init() {
   window.addEventListener('resize', onWindowResize)
 }
 
+// 跳过当前片段
+const skipVoice = async () => {
+  // 打断前记录一下打断时间或vad触发事件
+  /*
+  vadStartTime.value = +new Date()
+  if (!skipDisabled.value) {
+    if (
+      outputData.value[outputData.value.length - 1]?.type === 'BOT' &&
+      outputData.value[outputData.value.length - 1].audio === ''
+    ) {
+      outputData.value[outputData.value.length - 1].audio = mergeBase64ToBlob(allVoice.value)
+    }
+    base64List.value = []
+    audioPlayQueue.value = []
+    // 跳过之后，只保留当前时间点两秒内到之后的音频片段
+    console.log(
+      '截取前长度:',
+      taskQueue.value.map((item) => item.time)
+    )
+    let startIndex = taskQueue.value.findIndex((item) => item.time >= vadStartTime.value - 1000)
+    if (startIndex !== -1) {
+      taskQueue.value = taskQueue.value.slice(startIndex)
+      console.log(
+        '截取后长度:',
+        taskQueue.value.map((item) => item.time),
+        vadStartTime.value
+      )
+    }
+    stop.value = true
+    audioDOM.pause()
+    setTimeout(() => {
+      skipDisabled.value = true
+    }, 300)
+    try {
+      playing.value = false
+      await stopMessage()
+      stop.value = false
+      // playing.value = false;
+      buildConnect()
+      // cancelAnimationFrame(animationFrameId.value);
+    } catch (err) {}
+  }
+    */
+}
+
+// vad
+const vadStart = async () => {
+  myvad = await MicVAD.new({
+    onSpeechStart: () => {
+      console.log('Speech start detected')
+      // if (!skipDisabled.value) {
+      vadTimer && clearTimeout(vadTimer)
+      vadTimer = setTimeout(() => {
+        console.log('打断时间: ', +new Date())
+        skipVoice()
+      }, 500)
+      // }
+
+      vadDetecting = true
+    },
+
+    onFrameProcessed: (probabilities: any, frame: Float32Array) => {
+      // console.log('onFrameProcessed start detected', frame)
+      if (vadDetecting) {
+        console.log('onFrameProcessed start detected', frame)
+        // 1. 转换为 Int16 PCM
+        const pcmData = float32ToInt16(frame)
+        // 2. 获取底层的 ArrayBuffer
+        const pcmBuffer = pcmData.buffer
+        // 3. 发送
+        socket.value.send(pcmBuffer)
+      }
+    },
+
+    onSpeechEnd: (audio) => {
+      // 这里是完整的音频
+      vadTimer && clearTimeout(vadTimer)
+      console.log('onSpeechEnd,', audio)
+      // debugger;
+      // do something with `audio` (Float32Array of audio samples at sample rate 16000)...
+      vadDetecting = false
+      socket.value.send('{"end": true}')
+    },
+    baseAssetPath: '/'
+  })
+  console.log('vad: ', myvad)
+  myvad.start()
+}
+
+// 假设audioBuffer是Web Audio API获取的Float32Array
+function float32ToInt16(audioBuffer) {
+    const int16Buffer = new Int16Array(audioBuffer.length);
+    for (let i = 0; i < audioBuffer.length; i++) {
+        // 将浮点数范围[-1,1]映射到Int16范围[-32768,32767]
+        let intVal = Math.floor(audioBuffer[i] * 0x7FFF); // 乘以32767后取整
+        // 处理溢出（确保在Int16范围内）
+        intVal = Math.max(-32768, Math.min(32767, intVal));
+        int16Buffer[i] = intVal;
+    }
+    return int16Buffer;
+}
+
+const initRecording = async () => {
+  // if (socket) {
+  //     socket.close();
+  // }
+  // socket = new WebSocketService(
+  //     `/ws/stream${window.location.search}&uid=${getNewUserId()}&service=minicpmo-server`
+  // );
+  // socket.connect();
+  // 建立连接后稍等一会儿再传送数据
+  // await startRecording()
+  await vadStart()
+}
+
+// 单片语音长度(单位：ms)
+const voicePerLength = 200
+
+// 图片计数，算出在哪一次发送语音时，同时发送图片。例如一片语音100ms，一秒钟发送一次语音，即发送的第10片语音时需要带一张图片
+const maxCount = 1000 / voicePerLength
+const getChunkLength = (sampleRate) => {
+  return sampleRate * (voicePerLength / 1000)
+}
+
+// 当队列中任务数大于0时，开始处理队列中的任务
+const addQueue = (time, item) => {
+  taskQueue.value.push({ func: item, time })
+  if (taskQueue.value.length > 0 && !running.value) {
+    running.value = true
+    processQueue()
+  }
+}
+const processQueue = () => {
+  const item = taskQueue.value.shift()
+  if (item?.func) {
+    item.func().then(() => {
+      console.warn('shift!!!!!!!!!')
+      processQueue()
+    })
+  } else {
+    running.value = false
+  }
+}
+
+const startRecordingOld = async () => {
+  // 获取用户音频流
+  // const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+  // 创建 AudioContext 和 MediaStreamAudioSourceNode
+  // audioContext = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 })
+  // const source = audioContext.createMediaStreamSource(stream)
+  /*
+  analyser.value = audioContext.createAnalyser()
+  // 将音频节点连接到分析器
+  source.connect(analyser.value)
+  // 分析器设置
+  analyser.value.fftSize = 256
+  const bufferLength = analyser.value.frequencyBinCount
+  dataArray.value = new Uint8Array(bufferLength)
+  // 开始绘制音波
+  drawBars()
+  */
+  // 创建 ScriptProcessorNode 用于捕获音频数据
+  // const processor = audioContext.createScriptProcessor(256, 1, 1)
+  // processor.onaudioprocess = (event) => {
+  //   if (!isCalling.value) return
+  //   if (isReturnError.value) {
+  //     stopRecording()
+  //     return
+  //   }
+  //   const data = event.inputBuffer.getChannelData(0)
+  //   audioChunks.push(new Float32Array(data))
+  //   console.log('onaudioprocess event, data:', data)
+  //   // 检查是否已经收集到1秒钟的数据
+  //   const totalBufferLength = audioChunks.reduce((total, curr) => total + curr.length, 0)
+  //   const chunkLength = getChunkLength(audioContext.sampleRate)
+  //   if (totalBufferLength >= chunkLength) {
+  //     // 合并到一个完整的数据数组，并裁剪成1秒钟
+  //     const mergedBuffer = mergeBuffers(audioChunks, totalBufferLength)
+  //     const oneSecondBuffer = mergedBuffer.slice(0, chunkLength)
+  //     // 保存并处理成WAV格式
+  //     addQueue(+new Date(), () => saveAudioChunk(oneSecondBuffer, +new Date()))
+  //     // 保留多余的数据备用
+  //     audioChunks = [mergedBuffer.slice(chunkLength)]
+  //   }
+  // }
+  // source.connect(processor)
+  // processor.connect(audioContext.destination)
+}
+
+const startRecording = async () => {
+  // 防止重复初始化
+  // if (this.streaming) return、
+
+  // 初始化 AudioContext
+  audioContext = new (window.AudioContext || window.webkitAudioContext)()
+
+  // 添加 AudioWorklet 模块
+  const audioWorkletProcessor = `
+        class PCMProcessor extends AudioWorkletProcessor {
+          constructor() {
+            super();
+          }
+
+          process(inputs, outputs, parameters) {
+            const input = inputs[0];
+            if (input.length > 0) {
+              const channelData = input[0];
+              // 将 Float32Array 转换为 Int16Array
+              const buffer = new Int16Array(channelData.length);
+              for (let i = 0; i < channelData.length; i++) {
+                buffer[i] = Math.min(1, channelData[i]) * 0x7FFF;
+              }
+              // 将 Int16Array 转换为 Uint8Array
+              const byteBuffer = new Uint8Array(buffer.buffer);
+              // 发送音频数据到主线程
+              this.port.postMessage(byteBuffer);
+            }
+            return true;
+          }
+        }
+
+        registerProcessor('pcm-processor', PCMProcessor);
+      `
+  const blob = new Blob([audioWorkletProcessor], { type: 'application/javascript' })
+  const url = URL.createObjectURL(blob)
+  await audioContext.audioWorklet.addModule(url)
+
+  // 创建 AudioWorkletNode
+  audioWorkletNode = new AudioWorkletNode(audioContext, 'pcm-processor')
+
+  // 处理 AudioWorkletNode 发送的数据
+  audioWorkletNode.port.onmessage = (event) => {
+    const byteBuffer = event.data
+    // 发送 PCM 数据到服务器
+    // this.socket.emit('audio-stream', byteBuffer)
+
+    // 计算音频数据的平均值，用于检测是否为静音
+    let sum = 0
+    for (let i = 0; i < byteBuffer.length; i += 2) {
+      const sample = byteBuffer[i] | (byteBuffer[i + 1] << 8)
+      sum += Math.abs(sample)
+    }
+    const avg = sum / (byteBuffer.length / 2)
+    // console.log(`发送音频数据长度: ${byteBuffer.length} bytes, 平均值: ${avg}`)
+  }
+
+  // 获取麦克风权限并连接音频流
+  try {
+    audioStrem = await navigator.mediaDevices.getUserMedia({ audio: true })
+    const source = audioContext.createMediaStreamSource(audioStrem)
+    source.connect(audioWorkletNode)
+    audioWorkletNode.connect(audioContext.destination)
+    // streaming = true
+    console.log('录音已开始')
+  } catch (err) {
+    console.error('获取麦克风权限失败:', err)
+  }
+
+  // 初始化 AudioContext 用于播放接收的音频
+  // audioContext = new (window.AudioContext || window.webkitAudioContext)()
+
+  /*
+  analyser.value = audioContext.createAnalyser()
+  // 将音频节点连接到分析器
+  source.connect(analyser.value)
+  // 分析器设置
+  analyser.value.fftSize = 256
+  const bufferLength = analyser.value.frequencyBinCount
+  dataArray.value = new Uint8Array(bufferLength)
+  // 开始绘制音波
+  drawBars()
+  */
+
+  // 创建 ScriptProcessorNode 用于捕获音频数据
+
+  /*
+  const processor = audioContext.createScriptProcessor(256, 1, 1)
+
+  processor.onaudioprocess = (event) => {
+    if (!isCalling.value) return
+    if (isReturnError.value) {
+      stopRecording()
+      return
+    }
+    const data = event.inputBuffer.getChannelData(0)
+    audioChunks.push(new Float32Array(data))
+    console.log('onaudioprocess event, data:', data)
+    // 检查是否已经收集到1秒钟的数据
+    const totalBufferLength = audioChunks.reduce((total, curr) => total + curr.length, 0)
+    const chunkLength = getChunkLength(audioContext.sampleRate)
+    if (totalBufferLength >= chunkLength) {
+      // 合并到一个完整的数据数组，并裁剪成1秒钟
+      const mergedBuffer = mergeBuffers(audioChunks, totalBufferLength)
+      const oneSecondBuffer = mergedBuffer.slice(0, chunkLength)
+      // 保存并处理成WAV格式
+      addQueue(+new Date(), () => saveAudioChunk(oneSecondBuffer, +new Date()))
+      // 保留多余的数据备用
+      audioChunks = [mergedBuffer.slice(chunkLength)]
+    }
+  }
+
+  source.connect(processor)
+  processor.connect(audioContext.destination)
+  */
+}
+
+const stopRecording = () => {
+  isCalling.value = false
+  if (animationFrameId.value) {
+    cancelAnimationFrame(animationFrameId.value)
+  }
+  if (audioContext && audioContext.state !== 'closed') {
+    audioContext.close()
+  }
+  ctrl.abort()
+  ctrl = new AbortController()
+  taskQueue.value = []
+  audioPlayQueue.value = []
+  base64List.value = []
+  isReturnError.value = false
+  skipDisabled.value = true
+  playing.value = false
+  // audioDOM.pause()
+  // stopMessage()
+  // if (socket) {
+  //   socket.close()
+  // }
+  if (
+    outputData.value[outputData.value.length - 1]?.type === 'BOT' &&
+    outputData.value[outputData.value.length - 1].audio === '' &&
+    allVoice.value.length > 0
+  ) {
+    // outputData.value[outputData.value.length - 1].audio = mergeBase64ToBlob(allVoice.value)
+  }
+  myvad && myvad.destroy()
+}
+const getStopValue = () => {
+  return stop.value
+}
+const getPlayingValue = () => {
+  return playing.value
+}
+const getStopStatus = () => {
+  return localStorage.getItem('canStopByVoice') === 'true'
+}
+
+const writeString = (view, offset, string) => {
+  for (let i = 0; i < string.length; i++) {
+    view.setUint8(offset + i, string.charCodeAt(i))
+  }
+}
+
+const floatTo16BitPCM = (output, offset, input) => {
+  for (let i = 0; i < input.length; i++, offset += 2) {
+    const s = Math.max(-1, Math.min(1, input[i]))
+    output.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true)
+  }
+}
+
+// audio buffer to wav file, need add 44 length header
+const encodeWAV = (samples, sampleRate) => {
+  const buffer = new ArrayBuffer(44 + samples.length * 2)
+  const view = new DataView(buffer)
+  const numChannels = 1
+  const bitsPerSample = 16
+
+  /* WAV 标头 */
+  writeString(view, 0, 'RIFF')
+  view.setUint32(4, 36 + samples.length * 2, true)
+  writeString(view, 8, 'WAVE')
+  writeString(view, 12, 'fmt ')
+  view.setUint32(16, 16, true)
+  view.setUint16(20, 1, true)
+  view.setUint16(22, numChannels, true)
+  view.setUint32(24, sampleRate, true)
+  view.setUint32(28, (sampleRate * numChannels * bitsPerSample) / 8, true)
+  view.setUint16(32, (numChannels * bitsPerSample) / 8, true)
+  view.setUint16(34, bitsPerSample, true)
+  writeString(view, 36, 'data')
+  view.setUint32(40, samples.length * 2, true)
+
+  /* PCM 数据 */
+  floatTo16BitPCM(view, 44, samples)
+
+  return new Blob([view], { type: 'audio/wav' })
+}
+
+const saveAudioChunk = (buffer, timestamp) => {
+  return new Promise((resolve) => {
+    if (!getStopStatus() && getPlayingValue()) {
+      resolve()
+      return
+    }
+    const wavBlob = encodeWAV(buffer, audioContext.sampleRate)
+    let reader = new FileReader()
+    reader.readAsDataURL(wavBlob)
+
+    reader.onloadend = async function () {
+      let base64data = reader.result.split(',')[1]
+      if (!base64data) {
+        resolve()
+        return
+      }
+      const obj = {
+        uid: getNewUserId(),
+        messages: [
+          {
+            role: 'user',
+            content: [
+              {
+                type: 'input_audio',
+                input_audio: {
+                  data: base64data,
+                  format: 'wav',
+                  timestamp: String(timestamp)
+                }
+              }
+            ]
+          }
+        ]
+      }
+      // socket.send(JSON.stringify(obj));
+      // socket.on('message', data => {
+      //     console.log('message: ', data);
+      //     delayTimestamp.value = +new Date() - timestamp;
+      //     delayCount.value = taskQueue.value.length;
+      //     resolve();
+      // });
+      // 将Base64音频数据发送到后端
+      try {
+        // await sendMessage(obj)
+        // delayTimestamp.value = +new Date() - timestamp
+        // delayCount.value = taskQueue.value.length
+      } catch (err) {}
+      resolve()
+    }
+  })
+}
+const mergeBuffers = (buffers, length) => {
+  const result = new Float32Array(length)
+  let offset = 0
+  for (let buffer of buffers) {
+    result.set(buffer, offset)
+    offset += buffer.length
+  }
+  return result
+}
+
 // 差值更新
 const lerpMorphTarget = (target, value: number, speed = 0.1) => {
   meshesWithMorph.value.forEach((mesh) => {
@@ -304,7 +778,7 @@ function useFrame() {
       if (currentTime >= mouthCue.start && currentTime <= mouthCue.end) {
         console.log('current mouth id', mouthCue.value)
         appliedMorphTargets.push(lipsyncMouthMapping[mouthCue.value])
-        lerpMorphTarget(lipsyncMouthMapping[mouthCue.value], 1, 0.5)
+        lerpMorphTarget(lipsyncMouthMapping[mouthCue.value], 1, 0.2)
         break
       }
     }
@@ -362,6 +836,7 @@ const toggleVoiceInput = () => {
   useVoice.value = !useVoice.value
   if (useVoice.value) {
     startVoiceRecognition()
+    initRecording()
   } else {
     stopVoiceRecognition()
   }
@@ -400,10 +875,10 @@ const handlePlayerInput = () => {
 // 事件监听器
 const keydownHandler = (e: any) => {
   console.log(`keydownHandler:${e.code}`)
-  // if (e.code === 'Space') {
-  //   toggleVoiceInput()
-  //   e.preventDefault()
-  // }
+  if (e.code === 'Space') {
+    toggleVoiceInput()
+    e.preventDefault()
+  }
   if (e.code === 'Enter') {
     // console.log('玩家输入:', playerInput.value)
   }

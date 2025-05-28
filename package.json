@@ -12,9 +12,11 @@
     "@fortawesome/fontawesome-svg-core": "^6.7.2",
     "@fortawesome/free-solid-svg-icons": "^6.7.2",
     "@fortawesome/vue-fontawesome": "^3.0.8",
+    "@ricky0123/vad-web": "^0.0.24",
     "@wasmer/wasi": "^1.2.2",
     "axios": "^1.9.0",
     "buffer": "^6.0.3",
+    "onnxruntime-web": "^1.22.0",
     "rhubarb-lip-sync-wasm": "^0.1.8",
     "three": "^0.176.0",
     "vue": "^3.4.21"
