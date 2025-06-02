@@ -1,0 +1,560 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI实时语音频谱特效</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdn.jsdelivr.net/npm/font-awesome@4.7.0/css/font-awesome.min.css" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        primary: '#165DFF',
+                        secondary: '#722ED1',
+                        accent: '#0FC6C2',
+                        dark: '#1D2129',
+                    },
+                    fontFamily: {
+                        inter: ['Inter', 'system-ui', 'sans-serif'],
+                    },
+                }
+            }
+        }
+    </script>
+    <style type="text/tailwindcss">
+        @layer utilities {
+            .content-auto {
+                content-visibility: auto;
+            }
+            .gradient-bg {
+                background: linear-gradient(135deg, #165DFF 0%, #722ED1 100%);
+            }
+            .glass-effect {
+                backdrop-filter: blur(10px);
+                background-color: rgba(255, 255, 255, 0.1);
+            }
+            .pulse-animation {
+                animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+            }
+            @keyframes pulse {
+                0%, 100% {
+                    opacity: 1;
+                }
+                50% {
+                    opacity: 0.5;
+                }
+            }
+        }
+    </style>
+</head>
+<body class="font-inter bg-dark text-white min-h-screen overflow-hidden">
+    <!-- 背景效果 -->
+    <div class="fixed inset-0 z-0">
+        <div class="absolute inset-0 bg-gradient-to-br from-primary/10 to-secondary/10"></div>
+        <div class="absolute top-0 left-0 w-full h-full">
+            <canvas id="backgroundCanvas"></canvas>
+        </div>
+    </div>
+
+    <div class="relative z-10 min-h-screen flex flex-col items-center justify-center p-4">
+        <!-- 标题和说明 -->
+        <header class="text-center mb-8 w-full max-w-2xl">
+            <h1 class="text-[clamp(2rem,5vw,3.5rem)] font-bold mb-4 bg-clip-text text-transparent bg-gradient-to-r from-primary to-secondary">
+                AI 语音频谱分析
+            </h1>
+            <p class="text-gray-300 text-lg">
+                实时分析您的语音，将声音转化为可视化频谱效果
+            </p>
+        </header>
+
+        <!-- 主要频谱显示区域 -->
+        <main class="w-full max-w-4xl flex flex-col items-center">
+            <!-- 频谱画布 -->
+            <div class="w-full rounded-xl overflow-hidden shadow-2xl mb-6 relative">
+                <div class="absolute inset-0 border border-white/10 rounded-xl pointer-events-none"></div>
+                <canvas id="spectrumCanvas" class="w-full h-[400px] bg-dark/80 rounded-xl"></canvas>
+                <div class="absolute top-4 right-4 flex space-x-2">
+                    <button id="micButton" class="p-2 rounded-full glass-effect hover:bg-white/20 transition-all duration-300">
+                        <i class="fa fa-microphone text-primary"></i>
+                    </button>
+                    <button id="settingsButton" class="p-2 rounded-full glass-effect hover:bg-white/20 transition-all duration-300">
+                        <i class="fa fa-sliders text-gray-300"></i>
+                    </button>
+                </div>
+            </div>
+
+            <!-- 控制区域 -->
+            <div class="w-full glass-effect rounded-xl p-6 shadow-lg">
+                <div class="flex flex-col md:flex-row justify-between items-center gap-4">
+                    <div class="flex items-center gap-4">
+                        <div class="relative w-10 h-10 rounded-full bg-red-500/30">
+                            <div id="pulseIndicator" class="absolute inset-0 rounded-full bg-red-500 pulse-animation"></div>
+                        </div>
+                        <div>
+                            <h3 class="font-semibold text-lg">麦克风状态</h3>
+                            <p id="statusText" class="text-gray-400">等待授权...</p>
+                        </div>
+                    </div>
+                    
+                    <div class="flex gap-4">
+                        <button id="startButton" class="px-6 py-3 rounded-lg bg-primary hover:bg-primary/90 transition-all duration-300 flex items-center gap-2 shadow-lg shadow-primary/20">
+                            <i class="fa fa-play"></i>
+                            <span>开始分析</span>
+                        </button>
+                        <button id="stopButton" class="px-6 py-3 rounded-lg bg-gray-700 hover:bg-gray-600 transition-all duration-300 flex items-center gap-2 shadow-lg" disabled>
+                            <i class="fa fa-stop"></i>
+                            <span>停止</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 频谱设置面板 -->
+                <div id="settingsPanel" class="mt-6 pt-6 border-t border-white/10 hidden">
+                    <h3 class="font-semibold text-lg mb-4">频谱设置</h3>
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                        <div>
+                            <label class="block text-sm font-medium text-gray-400 mb-2">频谱密度</label>
+                            <input type="range" id="densitySlider" min="64" max="2048" step="64" value="512" class="w-full h-2 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-primary">
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium text-gray-400 mb-2">频谱高度</label>
+                            <input type="range" id="heightSlider" min="1" max="3" step="0.1" value="1.5" class="w-full h-2 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-primary">
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium text-gray-400 mb-2">频谱颜色</label>
+                            <div class="flex gap-2 mt-2">
+                                <button class="w-8 h-8 rounded-full bg-gradient-to-r from-primary to-accent color-picker active" data-color="blue"></button>
+                                <button class="w-8 h-8 rounded-full bg-gradient-to-r from-purple-500 to-pink-500 color-picker" data-color="purple"></button>
+                                <button class="w-8 h-8 rounded-full bg-gradient-to-r from-green-500 to-yellow-500 color-picker" data-color="green"></button>
+                                <button class="w-8 h-8 rounded-full bg-gradient-to-r from-red-500 to-orange-500 color-picker" data-color="red"></button>
+                            </div>
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium text-gray-400 mb-2">平滑效果</label>
+                            <div class="flex items-center gap-4 mt-2">
+                                <label class="inline-flex items-center">
+                                    <input type="radio" name="smoothing" value="low" class="w-4 h-4 text-primary focus:ring-primary" checked>
+                                    <span class="ml-2 text-sm">低</span>
+                                </label>
+                                <label class="inline-flex items-center">
+                                    <input type="radio" name="smoothing" value="medium" class="w-4 h-4 text-primary focus:ring-primary">
+                                    <span class="ml-2 text-sm">中</span>
+                                </label>
+                                <label class="inline-flex items-center">
+                                    <input type="radio" name="smoothing" value="high" class="w-4 h-4 text-primary focus:ring-primary">
+                                    <span class="ml-2 text-sm">高</span>
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </main>
+
+        <!-- 页脚 -->
+        <footer class="mt-auto pt-8 text-center text-gray-500 text-sm">
+            <p>AI 语音频谱分析工具 | 实时声音可视化</p>
+        </footer>
+    </div>
+
+    <!-- 授权提示模态框 -->
+    <div id="permissionModal" class="fixed inset-0 z-50 flex items-center justify-center bg-black/70">
+        <div class="bg-dark border border-white/10 rounded-xl p-8 max-w-md w-full mx-4 shadow-2xl">
+            <div class="text-center mb-6">
+                <div class="inline-flex items-center justify-center w-16 h-16 rounded-full bg-primary/20 mb-4">
+                    <i class="fa fa-microphone text-2xl text-primary"></i>
+                </div>
+                <h2 class="text-xl font-bold mb-2">需要麦克风权限</h2>
+                <p class="text-gray-400">此应用需要访问您的麦克风以进行语音频谱分析。</p>
+            </div>
+            <div class="flex flex-col sm:flex-row gap-3">
+                <button id="denyPermission" class="flex-1 px-4 py-3 rounded-lg border border-gray-700 hover:bg-gray-800 transition-all duration-300">
+                    拒绝
+                </button>
+                <button id="grantPermission" class="flex-1 px-4 py-3 rounded-lg bg-primary hover:bg-primary/90 transition-all duration-300">
+                    授予权限
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // 全局变量
+        let audioContext;
+        let analyser;
+        let microphone;
+        let dataArray;
+        let bufferLength;
+        let animationId;
+        let isListening = false;
+        
+        // DOM 元素
+        const spectrumCanvas = document.getElementById('spectrumCanvas');
+        const spectrumCtx = spectrumCanvas.getContext('2d');
+        const backgroundCanvas = document.getElementById('backgroundCanvas');
+        const backgroundCtx = backgroundCanvas.getContext('2d');
+        const micButton = document.getElementById('micButton');
+        const settingsButton = document.getElementById('settingsButton');
+        const settingsPanel = document.getElementById('settingsPanel');
+        const startButton = document.getElementById('startButton');
+        const stopButton = document.getElementById('stopButton');
+        const statusText = document.getElementById('statusText');
+        const pulseIndicator = document.getElementById('pulseIndicator');
+        const permissionModal = document.getElementById('permissionModal');
+        const grantPermission = document.getElementById('grantPermission');
+        const denyPermission = document.getElementById('denyPermission');
+        const densitySlider = document.getElementById('densitySlider');
+        const heightSlider = document.getElementById('heightSlider');
+        const colorPickers = document.querySelectorAll('.color-picker');
+        
+        // 设置画布尺寸
+        function resizeCanvases() {
+            spectrumCanvas.width = spectrumCanvas.offsetWidth;
+            spectrumCanvas.height = spectrumCanvas.offsetHeight;
+            backgroundCanvas.width = window.innerWidth;
+            backgroundCanvas.height = window.innerHeight;
+        }
+        
+        // 绘制背景
+        function drawBackground() {
+            const width = backgroundCanvas.width;
+            const height = backgroundCanvas.height;
+            
+            backgroundCtx.clearRect(0, 0, width, height);
+            
+            // 绘制渐变背景
+            const gradient = backgroundCtx.createRadialGradient(
+                width / 2, height / 2, 0,
+                width / 2, height / 2, Math.max(width, height)
+            );
+            gradient.addColorStop(0, 'rgba(22, 93, 255, 0.05)');
+            gradient.addColorStop(1, 'rgba(114, 46, 209, 0.05)');
+            
+            backgroundCtx.fillStyle = gradient;
+            backgroundCtx.fillRect(0, 0, width, height);
+            
+            // 绘制网格
+            backgroundCtx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
+            backgroundCtx.lineWidth = 1;
+            
+            const gridSize = 40;
+            
+            // 垂直线
+            for (let x = 0; x < width; x += gridSize) {
+                backgroundCtx.beginPath();
+                backgroundCtx.moveTo(x, 0);
+                backgroundCtx.lineTo(x, height);
+                backgroundCtx.stroke();
+            }
+            
+            // 水平线
+            for (let y = 0; y < height; y += gridSize) {
+                backgroundCtx.beginPath();
+                backgroundCtx.moveTo(0, y);
+                backgroundCtx.lineTo(width, y);
+                backgroundCtx.stroke();
+            }
+        }
+        
+        // 初始化音频
+        async function initAudio() {
+            try {
+                if (!audioContext) {
+                    audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                }
+                
+                analyser = audioContext.createAnalyser();
+                analyser.fftSize = parseInt(densitySlider.value);
+                
+                bufferLength = analyser.frequencyBinCount;
+                dataArray = new Uint8Array(bufferLength);
+                
+                // 获取麦克风输入
+                const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+                microphone = audioContext.createMediaStreamSource(stream);
+                microphone.connect(analyser);
+                
+                // 隐藏权限模态框
+                permissionModal.classList.add('hidden');
+                
+                // 更新状态
+                updateStatus('已连接麦克风', 'green');
+                micButton.innerHTML = '<i class="fa fa-microphone text-green-500"></i>';
+                startButton.disabled = false;
+                
+                return true;
+            } catch (error) {
+                console.error('获取麦克风权限失败:', error);
+                updateStatus('麦克风权限被拒绝', 'red');
+                micButton.innerHTML = '<i class="fa fa-microphone-slash text-red-500"></i>';
+                return false;
+            }
+        }
+        
+        // 更新状态文本和指示器
+        function updateStatus(text, color) {
+            statusText.textContent = text;
+            statusText.className = `text-${color}-500`;
+            
+            // 更新脉冲指示器颜色
+            pulseIndicator.className = `absolute inset-0 rounded-full bg-${color}-500 pulse-animation`;
+        }
+        
+        // 开始分析音频
+        function startAnalysis() {
+            if (!audioContext || !analyser) {
+                return;
+            }
+            
+            if (!isListening) {
+                isListening = true;
+                startButton.disabled = true;
+                stopButton.disabled = false;
+                updateStatus('正在分析...', 'green');
+                
+                // 设置平滑度
+                const smoothing = document.querySelector('input[name="smoothing"]:checked').value;
+                switch (smoothing) {
+                    case 'low':
+                        analyser.smoothingTimeConstant = 0.3;
+                        break;
+                    case 'medium':
+                        analyser.smoothingTimeConstant = 0.6;
+                        break;
+                    case 'high':
+                        analyser.smoothingTimeConstant = 0.8;
+                        break;
+                }
+                
+                // 开始绘制频谱
+                drawSpectrum();
+            }
+        }
+        
+        // 停止分析音频
+        function stopAnalysis() {
+            if (isListening) {
+                isListening = false;
+                startButton.disabled = false;
+                stopButton.disabled = true;
+                updateStatus('已暂停分析', 'yellow');
+                
+                // 取消动画帧
+                if (animationId) {
+                    cancelAnimationFrame(animationId);
+                }
+                
+                // 清空频谱
+                clearSpectrum();
+            }
+        }
+        
+        // 清空频谱
+        function clearSpectrum() {
+            spectrumCtx.clearRect(0, 0, spectrumCanvas.width, spectrumCanvas.height);
+        }
+        
+        // 绘制频谱
+        function drawSpectrum() {
+            if (!isListening) {
+                return;
+            }
+            
+            analyser.getByteFrequencyData(dataArray);
+            
+            // 清空画布
+            spectrumCtx.clearRect(0, 0, spectrumCanvas.width, spectrumCanvas.height);
+            
+            const width = spectrumCanvas.width;
+            const height = spectrumCanvas.height;
+            const barWidth = (width / bufferLength) * 2.5;
+            const heightFactor = parseFloat(heightSlider.value);
+            
+            // 获取当前颜色方案
+            const activeColor = document.querySelector('.color-picker.active').dataset.color;
+            let gradient;
+            
+            switch (activeColor) {
+                case 'blue':
+                    gradient = spectrumCtx.createLinearGradient(0, height, 0, 0);
+                    gradient.addColorStop(0, 'rgba(22, 93, 255, 0.3)');
+                    gradient.addColorStop(0.5, 'rgba(15, 198, 194, 0.7)');
+                    gradient.addColorStop(1, 'rgba(15, 198, 194, 1)');
+                    break;
+                case 'purple':
+                    gradient = spectrumCtx.createLinearGradient(0, height, 0, 0);
+                    gradient.addColorStop(0, 'rgba(139, 92, 246, 0.3)');
+                    gradient.addColorStop(0.5, 'rgba(236, 72, 153, 0.7)');
+                    gradient.addColorStop(1, 'rgba(236, 72, 153, 1)');
+                    break;
+                case 'green':
+                    gradient = spectrumCtx.createLinearGradient(0, height, 0, 0);
+                    gradient.addColorStop(0, 'rgba(34, 197, 94, 0.3)');
+                    gradient.addColorStop(0.5, 'rgba(234, 179, 8, 0.7)');
+                    gradient.addColorStop(1, 'rgba(234, 179, 8, 1)');
+                    break;
+                case 'red':
+                    gradient = spectrumCtx.createLinearGradient(0, height, 0, 0);
+                    gradient.addColorStop(0, 'rgba(239, 68, 68, 0.3)');
+                    gradient.addColorStop(0.5, 'rgba(249, 115, 22, 0.7)');
+                    gradient.addColorStop(1, 'rgba(249, 115, 22, 1)');
+                    break;
+            }
+            
+            spectrumCtx.fillStyle = gradient;
+            
+            // 绘制频谱条
+            for (let i = 0; i < bufferLength; i++) {
+                const barHeight = dataArray[i] * heightFactor;
+                
+                // 计算位置
+                const x = i * barWidth;
+                const y = height - barHeight;
+                
+                // 绘制矩形
+                spectrumCtx.fillRect(x, y, barWidth, barHeight);
+            }
+            
+            // 绘制网格线
+            spectrumCtx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
+            spectrumCtx.lineWidth = 1;
+            
+            // 水平线
+            for (let y = height; y > 0; y -= height / 5) {
+                spectrumCtx.beginPath();
+                spectrumCtx.moveTo(0, y);
+                spectrumCtx.lineTo(width, y);
+                spectrumCtx.stroke();
+            }
+            
+            // 垂直中心线
+            spectrumCtx.beginPath();
+            spectrumCtx.moveTo(width / 2, 0);
+            spectrumCtx.lineTo(width / 2, height);
+            spectrumCtx.stroke();
+            
+            // 继续下一帧
+            animationId = requestAnimationFrame(drawSpectrum);
+        }
+        
+        // 事件监听器
+        function setupEventListeners() {
+            // 窗口大小变化时调整画布
+            window.addEventListener('resize', () => {
+                resizeCanvases();
+                drawBackground();
+                if (!isListening) {
+                    clearSpectrum();
+                }
+            });
+            
+            // 设置按钮
+            settingsButton.addEventListener('click', () => {
+                settingsPanel.classList.toggle('hidden');
+            });
+            
+            // 开始按钮
+            startButton.addEventListener('click', startAnalysis);
+            
+            // 停止按钮
+            stopButton.addEventListener('click', stopAnalysis);
+            
+            // 麦克风按钮
+            micButton.addEventListener('click', async () => {
+                if (!audioContext) {
+                    await initAudio();
+                } else if (microphone) {
+                    // 关闭麦克风
+                    microphone.disconnect();
+                    microphone = null;
+                    updateStatus('麦克风已断开', 'gray');
+                    micButton.innerHTML = '<i class="fa fa-microphone text-primary"></i>';
+                    startButton.disabled = true;
+                    stopButton.disabled = true;
+                    stopAnalysis();
+                } else {
+                    // 重新连接麦克风
+                    await initAudio();
+                }
+            });
+            
+            // 权限按钮
+            grantPermission.addEventListener('click', initAudio);
+            denyPermission.addEventListener('click', () => {
+                permissionModal.classList.add('hidden');
+                updateStatus('麦克风权限被拒绝', 'red');
+                micButton.innerHTML = '<i class="fa fa-microphone-slash text-red-500"></i>';
+            });
+            
+            // 密度滑块
+            densitySlider.addEventListener('input', () => {
+                if (analyser) {
+                    analyser.fftSize = parseInt(densitySlider.value);
+                    bufferLength = analyser.frequencyBinCount;
+                    dataArray = new Uint8Array(bufferLength);
+                }
+            });
+            
+            // 高度滑块
+            heightSlider.addEventListener('input', () => {
+                // 无需立即更新，下次绘制时生效
+            });
+            
+            // 颜色选择器
+            colorPickers.forEach(picker => {
+                picker.addEventListener('click', () => {
+                    // 移除所有活动状态
+                    colorPickers.forEach(p => p.classList.remove('active'));
+                    // 添加活动状态到当前选择器
+                    picker.classList.add('active');
+                });
+            });
+            
+            // 平滑度选择
+            document.querySelectorAll('input[name="smoothing"]').forEach(radio => {
+                radio.addEventListener('change', () => {
+                    if (isListening && analyser) {
+                        const smoothing = document.querySelector('input[name="smoothing"]:checked').value;
+                        switch (smoothing) {
+                            case 'low':
+                                analyser.smoothingTimeConstant = 0.3;
+                                break;
+                            case 'medium':
+                                analyser.smoothingTimeConstant = 0.6;
+                                break;
+                            case 'high':
+                                analyser.smoothingTimeConstant = 0.8;
+                                break;
+                        }
+                    }
+                });
+            });
+        }
+        
+        // 初始化
+        function init() {
+            resizeCanvases();
+            drawBackground();
+            setupEventListeners();
+            updateStatus('等待麦克风授权...', 'yellow');
+            
+            // 检查浏览器兼容性
+            if (!window.AudioContext && !window.webkitAudioContext) {
+                updateStatus('您的浏览器不支持音频API', 'red');
+                startButton.disabled = true;
+                micButton.disabled = true;
+                return;
+            }
+            
+            // 默认显示权限模态框
+            permissionModal.classList.remove('hidden');
+        }
+        
+        // 启动应用
+        document.addEventListener('DOMContentLoaded', init);
+    </script>
+</body>
+</html>
+    

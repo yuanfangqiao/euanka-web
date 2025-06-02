@@ -17,6 +17,7 @@
             ref="textInput"
             :disabled="isRecording"
           />
+
           <button
             @click="toggleVoiceInput"
             :class="{
@@ -30,10 +31,14 @@
           </button>
         </div>
 
+        <div class="main-visualizer">
+          <canvas id="voiceCanvas"></canvas>
+        </div>
+<!-- 
         <div class="hint">
           {{ inputHint }}
           <span v-if="isRecording" class="recording-indicator">● 录音中</span>
-        </div>
+        </div> -->
       </div>
     </div>
 
@@ -86,7 +91,7 @@ const recognition = isVoiceAvailable.value ? new SpeechRecognition() : null
 // 响应式状态
 const currentSpeaker = ref('NPC')
 const currentMessage = ref('你好，旅行者！')
-const inputHint = ref('按回车发送或空格切换语音')
+const inputHint = ref('按enter发送或(shift+space)切换语音')
 const playerInput = ref('')
 const isRecording = ref(false)
 const useVoice = ref(false)
@@ -126,8 +131,18 @@ const outputData = ref([])
 
 // new audio
 let audioWorkletNode
-let audioStrem
+let audioStream
 let vadDetecting = false
+
+// 音频可视化
+let analyser = null
+let canvas = null
+let canvasCtx = null
+const isVisualizing = ref(true)
+const frequencyData = ref([])
+const sensitivityMode = ref('normal') // 'normal' or 'high'
+let microphone = null
+const centerIntensity = ref(0)
 
 // 显示对话框
 function showDialog(speaker, message) {
@@ -299,6 +314,173 @@ function init() {
   window.addEventListener('resize', onWindowResize)
 }
 
+// 初始化语音Canvas
+const initCanvas = () => {
+  console.log('initCanvas')
+  canvas = document.getElementById('voiceCanvas')
+  canvasCtx = canvas.getContext('2d')
+
+  // // 设置Canvas尺寸
+  // canvas.width = canvas.clientWidth
+  // canvas.height = canvas.clientHeight
+  // 确保 DOM 渲染完成
+  nextTick(() => {
+    canvas.width = canvas.clientWidth || 300 // 设置默认值
+    canvas.height = canvas.clientHeight || 150
+  })
+}
+
+// 计算高斯权重（两边小中间大）
+const gaussianWeight = (index, total, centerRatio = 0.5, width = 0.2) => {
+  const center = total * centerRatio
+  const distance = Math.abs(index - center) / (total * width)
+  return Math.exp(-distance * distance)
+}
+
+// 绘制语音频谱（两边小中间大）
+const drawVoiceSpectrum = () => {
+  const width = canvas.width
+  const height = canvas.height
+  const centerY = height / 2
+  // console.log('drawVoiceSpectrum')
+
+  // 清除画布
+  canvasCtx.clearRect(0, 0, width, height)
+
+  // 绘制背景
+  const gradient = canvasCtx.createLinearGradient(0, 0, 0, height)
+  gradient.addColorStop(0, '#0f0c29')
+  gradient.addColorStop(1, '#24243e')
+  canvasCtx.fillStyle = gradient
+  canvasCtx.fillRect(0, 0, width, height)
+
+  // 绘制频谱曲线
+  canvasCtx.beginPath()
+
+  // 计算条形宽度和间距
+  const barCount = 80 // 减少条形数量，使效果更平滑
+  const barWidth = width / barCount
+  const spacing = 0
+
+  // 计算灵敏度系数
+  const sensitivity = sensitivityMode.value === 'high' ? 1.8 : 1.2
+
+  for (let i = 0; i < barCount; i++) {
+    // 计算当前条形对应的频率范围
+    const startIndex = Math.floor((i / barCount) * frequencyData.value.length)
+    const endIndex = Math.floor(((i + 1) / barCount) * frequencyData.value.length)
+
+    // 计算该频率范围内的平均值
+    let sum = 0
+    for (let j = startIndex; j < endIndex; j++) {
+      sum += frequencyData.value[j]
+    }
+    const average = sum / (endIndex - startIndex)
+
+    // 应用高斯权重（两边小中间大）
+    const weight = gaussianWeight(i, barCount)
+    const weightedValue = average * weight * sensitivity
+
+    // 计算条形高度（限制在canvas高度范围内）
+    const barHeight = Math.min(height * 0.9, weightedValue * (height / 150))
+
+    // 计算位置（两边低中间高）
+    const x = i * (barWidth + spacing)
+    const y = centerY - barHeight / 2
+
+    // 创建渐变（中间暖色，两边冷色）
+    const barGradient = canvasCtx.createLinearGradient(x, y, x, y + barHeight)
+
+    // 根据位置使用不同颜色
+    const positionRatio = i / barCount
+    if (positionRatio < 0.3) {
+      barGradient.addColorStop(0, '#12c2e9')
+      barGradient.addColorStop(1, '#12c2e980')
+    } else if (positionRatio > 0.7) {
+      barGradient.addColorStop(0, '#f64f59')
+      barGradient.addColorStop(1, '#f64f5980')
+    } else {
+      barGradient.addColorStop(0, '#c471ed')
+      barGradient.addColorStop(1, '#c471ed80')
+    }
+
+    canvasCtx.fillStyle = barGradient
+
+    // 绘制圆角矩形
+    const borderRadius = barWidth * 0.3
+    canvasCtx.beginPath()
+    canvasCtx.moveTo(x + borderRadius, y)
+    canvasCtx.lineTo(x + barWidth - borderRadius, y)
+    canvasCtx.quadraticCurveTo(x + barWidth, y, x + barWidth, y + borderRadius)
+    canvasCtx.lineTo(x + barWidth, y + barHeight - borderRadius)
+    canvasCtx.quadraticCurveTo(x + barWidth, y + barHeight, x + barWidth - borderRadius, y + barHeight)
+    canvasCtx.lineTo(x + borderRadius, y + barHeight)
+    canvasCtx.quadraticCurveTo(x, y + barHeight, x, y + barHeight - borderRadius)
+    canvasCtx.lineTo(x, y + borderRadius)
+    canvasCtx.quadraticCurveTo(x, y, x + borderRadius, y)
+    canvasCtx.closePath()
+    canvasCtx.fill()
+  }
+
+  // 绘制中心指示器
+  const centerX = width / 2
+  canvasCtx.beginPath()
+  canvasCtx.arc(centerX, centerY, 2, 0, Math.PI * 2)
+  canvasCtx.fillStyle = 'rgba(255, 255, 255, 0.2)'
+  canvasCtx.fill()
+
+  canvasCtx.beginPath()
+  canvasCtx.arc(centerX, centerY, 2, 0, Math.PI * 2)
+  canvasCtx.fillStyle = '#c471ed'
+  canvasCtx.fill()
+}
+
+// 可视化循环
+const visualize = () => {
+  // if (!isVisualizing.value) return
+
+  // console.log('visualize')
+
+  // 获取频率数据
+  analyser.getByteFrequencyData(frequencyData.value)
+  const isAllZero = frequencyData.value.every((val) => val === 0)
+  if (!isAllZero) {
+    // console.log('!isAllZero')
+  }
+
+  // 计算音量级别（0-100%）
+  let sum = 0
+  let centerSum = 0
+  const centerStart = Math.floor(frequencyData.value.length * 0.4)
+  const centerEnd = Math.floor(frequencyData.value.length * 0.6)
+
+  for (let i = 0; i < frequencyData.value.length; i++) {
+    // 应用高斯权重（两边小中间大）
+    const weightedValue = frequencyData.value[i] * gaussianWeight(i, frequencyData.value.length)
+    sum += weightedValue
+
+    // 计算中心区域强度（人声主要频率）
+    if (i >= centerStart && i <= centerEnd) {
+      centerSum += frequencyData.value[i]
+    }
+  }
+
+  // console.log('frequencyData', frequencyData)
+
+  const average = sum / frequencyData.value.length
+  // volumeLevel.value = Math.min(100, Math.round((average * 100) / 128))
+
+  // 计算中心区域强度百分比
+  const centerAvg = centerSum / (centerEnd - centerStart + 1)
+  centerIntensity.value = Math.min(100, Math.round((centerAvg * 100) / 128))
+
+  // 绘制语音频谱
+  drawVoiceSpectrum()
+
+  // 继续循环
+  requestAnimationFrame(visualize)
+}
+
 // 跳过当前片段
 const skipVoice = async () => {
   // 打断前记录一下打断时间或vad触发事件
@@ -363,7 +545,7 @@ const vadStart = async () => {
     onFrameProcessed: (probabilities: any, frame: Float32Array) => {
       // console.log('onFrameProcessed start detected', frame)
       if (vadDetecting) {
-        console.log('onFrameProcessed start detected', frame)
+        // console.log('onFrameProcessed start detected', frame)
         // 1. 转换为 Int16 PCM
         const pcmData = float32ToInt16(frame)
         // 2. 获取底层的 ArrayBuffer
@@ -390,15 +572,15 @@ const vadStart = async () => {
 
 // 假设audioBuffer是Web Audio API获取的Float32Array
 function float32ToInt16(audioBuffer) {
-    const int16Buffer = new Int16Array(audioBuffer.length);
-    for (let i = 0; i < audioBuffer.length; i++) {
-        // 将浮点数范围[-1,1]映射到Int16范围[-32768,32767]
-        let intVal = Math.floor(audioBuffer[i] * 0x7FFF); // 乘以32767后取整
-        // 处理溢出（确保在Int16范围内）
-        intVal = Math.max(-32768, Math.min(32767, intVal));
-        int16Buffer[i] = intVal;
-    }
-    return int16Buffer;
+  const int16Buffer = new Int16Array(audioBuffer.length)
+  for (let i = 0; i < audioBuffer.length; i++) {
+    // 将浮点数范围[-1,1]映射到Int16范围[-32768,32767]
+    let intVal = Math.floor(audioBuffer[i] * 0x7fff) // 乘以32767后取整
+    // 处理溢出（确保在Int16范围内）
+    intVal = Math.max(-32768, Math.min(32767, intVal))
+    int16Buffer[i] = intVal
+  }
+  return int16Buffer
 }
 
 const initRecording = async () => {
@@ -410,7 +592,10 @@ const initRecording = async () => {
   // );
   // socket.connect();
   // 建立连接后稍等一会儿再传送数据
-  // await startRecording()
+
+  // 语音另外一个通道，用于获取画图的
+  await startRecording()
+  // 开启vad
   await vadStart()
 }
 
@@ -443,140 +628,32 @@ const processQueue = () => {
   }
 }
 
-const startRecordingOld = async () => {
-  // 获取用户音频流
-  // const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-  // 创建 AudioContext 和 MediaStreamAudioSourceNode
-  // audioContext = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 })
-  // const source = audioContext.createMediaStreamSource(stream)
-  /*
-  analyser.value = audioContext.createAnalyser()
-  // 将音频节点连接到分析器
-  source.connect(analyser.value)
-  // 分析器设置
-  analyser.value.fftSize = 256
-  const bufferLength = analyser.value.frequencyBinCount
-  dataArray.value = new Uint8Array(bufferLength)
-  // 开始绘制音波
-  drawBars()
-  */
-  // 创建 ScriptProcessorNode 用于捕获音频数据
-  // const processor = audioContext.createScriptProcessor(256, 1, 1)
-  // processor.onaudioprocess = (event) => {
-  //   if (!isCalling.value) return
-  //   if (isReturnError.value) {
-  //     stopRecording()
-  //     return
-  //   }
-  //   const data = event.inputBuffer.getChannelData(0)
-  //   audioChunks.push(new Float32Array(data))
-  //   console.log('onaudioprocess event, data:', data)
-  //   // 检查是否已经收集到1秒钟的数据
-  //   const totalBufferLength = audioChunks.reduce((total, curr) => total + curr.length, 0)
-  //   const chunkLength = getChunkLength(audioContext.sampleRate)
-  //   if (totalBufferLength >= chunkLength) {
-  //     // 合并到一个完整的数据数组，并裁剪成1秒钟
-  //     const mergedBuffer = mergeBuffers(audioChunks, totalBufferLength)
-  //     const oneSecondBuffer = mergedBuffer.slice(0, chunkLength)
-  //     // 保存并处理成WAV格式
-  //     addQueue(+new Date(), () => saveAudioChunk(oneSecondBuffer, +new Date()))
-  //     // 保留多余的数据备用
-  //     audioChunks = [mergedBuffer.slice(chunkLength)]
-  //   }
-  // }
-  // source.connect(processor)
-  // processor.connect(audioContext.destination)
-}
-
 const startRecording = async () => {
-  // 防止重复初始化
-  // if (this.streaming) return、
+  // 音频可视化, 画布初始化
+  initCanvas()
 
-  // 初始化 AudioContext
-  audioContext = new (window.AudioContext || window.webkitAudioContext)()
+  // 获取用户音频流
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+  // 创建 AudioContext 和 MediaStreamAudioSourceNode
+  audioContext = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 })
 
-  // 添加 AudioWorklet 模块
-  const audioWorkletProcessor = `
-        class PCMProcessor extends AudioWorkletProcessor {
-          constructor() {
-            super();
-          }
+  microphone = audioContext.createMediaStreamSource(stream)
 
-          process(inputs, outputs, parameters) {
-            const input = inputs[0];
-            if (input.length > 0) {
-              const channelData = input[0];
-              // 将 Float32Array 转换为 Int16Array
-              const buffer = new Int16Array(channelData.length);
-              for (let i = 0; i < channelData.length; i++) {
-                buffer[i] = Math.min(1, channelData[i]) * 0x7FFF;
-              }
-              // 将 Int16Array 转换为 Uint8Array
-              const byteBuffer = new Uint8Array(buffer.buffer);
-              // 发送音频数据到主线程
-              this.port.postMessage(byteBuffer);
-            }
-            return true;
-          }
-        }
+  analyser = audioContext.createAnalyser()
 
-        registerProcessor('pcm-processor', PCMProcessor);
-      `
-  const blob = new Blob([audioWorkletProcessor], { type: 'application/javascript' })
-  const url = URL.createObjectURL(blob)
-  await audioContext.audioWorklet.addModule(url)
-
-  // 创建 AudioWorkletNode
-  audioWorkletNode = new AudioWorkletNode(audioContext, 'pcm-processor')
-
-  // 处理 AudioWorkletNode 发送的数据
-  audioWorkletNode.port.onmessage = (event) => {
-    const byteBuffer = event.data
-    // 发送 PCM 数据到服务器
-    // this.socket.emit('audio-stream', byteBuffer)
-
-    // 计算音频数据的平均值，用于检测是否为静音
-    let sum = 0
-    for (let i = 0; i < byteBuffer.length; i += 2) {
-      const sample = byteBuffer[i] | (byteBuffer[i + 1] << 8)
-      sum += Math.abs(sample)
-    }
-    const avg = sum / (byteBuffer.length / 2)
-    // console.log(`发送音频数据长度: ${byteBuffer.length} bytes, 平均值: ${avg}`)
-  }
-
-  // 获取麦克风权限并连接音频流
-  try {
-    audioStrem = await navigator.mediaDevices.getUserMedia({ audio: true })
-    const source = audioContext.createMediaStreamSource(audioStrem)
-    source.connect(audioWorkletNode)
-    audioWorkletNode.connect(audioContext.destination)
-    // streaming = true
-    console.log('录音已开始')
-  } catch (err) {
-    console.error('获取麦克风权限失败:', err)
-  }
-
-  // 初始化 AudioContext 用于播放接收的音频
-  // audioContext = new (window.AudioContext || window.webkitAudioContext)()
-
-  /*
-  analyser.value = audioContext.createAnalyser()
   // 将音频节点连接到分析器
-  source.connect(analyser.value)
+  microphone.connect(analyser)
+
   // 分析器设置
-  analyser.value.fftSize = 256
-  const bufferLength = analyser.value.frequencyBinCount
-  dataArray.value = new Uint8Array(bufferLength)
+  analyser.fftSize = 2048
+  analyser.smoothingTimeConstant = 0.85
+  const bufferLength = analyser.frequencyBinCount
+  frequencyData.value = new Uint8Array(bufferLength)
   // 开始绘制音波
-  drawBars()
-  */
+  // drawBars()
 
   // 创建 ScriptProcessorNode 用于捕获音频数据
-
-  /*
   const processor = audioContext.createScriptProcessor(256, 1, 1)
-
   processor.onaudioprocess = (event) => {
     if (!isCalling.value) return
     if (isReturnError.value) {
@@ -599,10 +676,111 @@ const startRecording = async () => {
       audioChunks = [mergedBuffer.slice(chunkLength)]
     }
   }
-
-  source.connect(processor)
+  microphone.connect(processor)
   processor.connect(audioContext.destination)
-  */
+  // 音频可视化
+  visualize()
+}
+
+const startRecordingBak = async () => {
+  // 防止重复初始化
+  // if (this.streaming) return
+
+  // 初始化 AudioContext
+  audioContext = new (window.AudioContext || window.webkitAudioContext)()
+  analyser = audioContext.createAnalyser()
+  // 设置分析器参数
+  analyser.fftSize = 2048
+  analyser.smoothingTimeConstant = 0.85
+
+  // 添加 AudioWorklet 模块
+  const audioWorkletProcessor = `
+    class PCMProcessor extends AudioWorkletProcessor {
+      constructor() {
+        super();
+      }
+
+      process(inputs) {
+        const input = inputs[0];
+        if (input && input.length > 0) {
+          const channelData = input[0];
+          const buffer = new Int16Array(channelData.length);
+          
+          for (let i = 0; i < channelData.length; i++) {
+            buffer[i] = Math.min(1, Math.max(-1, channelData[i])) * 0x7FFF;
+          }
+          
+          // 发送原始 PCM 数据（Int16Array）
+          this.port.postMessage(buffer);
+        }
+        return true;
+      }
+    }
+
+    registerProcessor('pcm-processor', PCMProcessor);
+  `
+
+  const blob = new Blob([audioWorkletProcessor], { type: 'application/javascript' })
+  const url = URL.createObjectURL(blob)
+  await audioContext.audioWorklet.addModule(url)
+
+  // 创建 AudioWorkletNode
+  audioWorkletNode = new AudioWorkletNode(audioContext, 'pcm-processor')
+
+  // 处理音频数据
+  audioWorkletNode.port.onmessage = (event) => {
+    const pcmData = event.data // 直接获取 Int16Array
+
+    // 计算音频能量 (用于静音检测)
+    let energy = 0
+    for (let i = 0; i < pcmData.length; i++) {
+      energy += Math.abs(pcmData[i])
+    }
+    const avgEnergy = energy / pcmData.length
+
+    // console.log(`收到 ${pcmData.length} 个采样点，平均能量: ${avgEnergy.toFixed(1)}`)
+
+    // 发送到服务器 (示例)
+    // this.socket.emit('audio-stream', pcmData);
+  }
+
+  // 获取带AEC的麦克风流
+  try {
+    const constraints = {
+      audio: {
+        echoCancellation: { exact: true }, // 强制启用AEC
+        noiseSuppression: true, // 建议开启降噪
+        autoGainControl: false, // 根据需求调整
+        channelCount: 1, // 单声道更高效
+        sampleRate: 16000 // 常用语音采样率
+      }
+    }
+
+    audioStream = await navigator.mediaDevices.getUserMedia(constraints)
+
+    // 检查实际启用的AEC
+    const track = audioStream.getAudioTracks()[0]
+    console.log('AEC状态:', track.getSettings().echoCancellation ? '已启用' : '未启用')
+
+    // 创建处理链路
+    microphone = audioContext.createMediaStreamSource(audioStream)
+    microphone.connect(audioWorkletNode)
+    // 连接分析器
+    microphone.connect(analyser)
+
+    // 设置频率数据数组
+    const bufferLength = analyser.frequencyBinCount
+    frequencyData.value = new Uint8Array(bufferLength)
+    // 音频可视化
+    visualize()
+
+    // 注意：不需要连接到destination避免回声
+    // audioWorkletNode.connect(audioContext.destination);
+
+    console.log('录音已开始 (AEC已启用)')
+  } catch (err) {
+    console.error('获取麦克风失败:', err)
+  }
 }
 
 const stopRecording = () => {
@@ -635,6 +813,34 @@ const stopRecording = () => {
   }
   myvad && myvad.destroy()
 }
+
+// 停止语音分析
+const stopVisualization = () => {
+  if (!isVisualizing.value) return
+
+  // 断开连接
+  if (microphone && analyser) {
+    microphone.disconnect()
+  }
+
+  // 关闭音频上下文
+  if (audioContext) {
+    audioContext.close()
+  }
+
+  // 清除Canvas
+  if (canvasCtx) {
+    canvasCtx.clearRect(0, 0, canvas.width, canvas.height)
+  }
+
+  // 重置状态
+  isVisualizing.value = false
+  // volumeLevel.value = 0
+  // centerIntensity.value = 0
+  frequencyData.value = []
+  // statusText.value = '分析已停止'
+}
+
 const getStopValue = () => {
   return stop.value
 }
@@ -808,7 +1014,7 @@ function useFrame() {
 // 语音按钮文本计算属性
 const voiceButtonText = computed(() => {
   if (!isVoiceAvailable.value) return '不可用'
-  return isRecording.value ? '停止录音' : '语音输入'
+  return isRecording.value ? '停止' : '语音'
 })
 
 // 初始化语音识别
@@ -833,31 +1039,37 @@ const initSpeechRecognition = () => {
 
 // 语音输入切换
 const toggleVoiceInput = () => {
+  console.log('toggle input method')
   useVoice.value = !useVoice.value
   if (useVoice.value) {
+    console.log('using voice')
+    useVoice.value = true
     startVoiceRecognition()
-    initRecording()
   } else {
+    console.log('not using voice')
     stopVoiceRecognition()
   }
 }
 
 // 开始语音识别
 const startVoiceRecognition = () => {
-  if (recognition.value) {
-    recognition.value.start()
-    isRecording.value = true
-    inputHint.value = '请开始说话...'
-  }
+  // if (recognition.value) {
+  //   recognition.value.start()
+  isRecording.value = true
+  inputHint.value = '语音识别中...'
+  initRecording()
+  // }
 }
 
 // 停止语音识别
 const stopVoiceRecognition = () => {
-  if (recognition.value) {
-    recognition.value.stop()
-    isRecording.value = false
-    inputHint.value = '按回车发送或空格切换语音'
-  }
+  // if (recognition.value) {
+  // recognition.value.stop()
+
+  // }
+  isRecording.value = false
+  inputHint.value = '按enter发送或(shift+space)切换语音'
+  stopRecording()
 }
 
 // 处理玩家输入
@@ -873,13 +1085,15 @@ const handlePlayerInput = () => {
 }
 
 // 事件监听器
-const keydownHandler = (e: any) => {
-  console.log(`keydownHandler:${e.code}`)
-  if (e.code === 'Space') {
+const keydownHandler = (event: any) => {
+  // console.log(`keydownHandler:${event.code}`)
+  if (event.shiftKey && event.code === 'Space') {
+    // 阻止默认行为（避免滚动页面）
+    event.preventDefault()
+    event.stopPropagation()
     toggleVoiceInput()
-    e.preventDefault()
   }
-  if (e.code === 'Enter') {
+  if (event.code === 'Enter') {
     // console.log('玩家输入:', playerInput.value)
   }
 }
@@ -888,6 +1102,12 @@ function onWindowResize() {
   camera.aspect = window.innerWidth / window.innerHeight
   camera.updateProjectionMatrix()
   renderer.setSize(window.innerWidth, window.innerHeight)
+
+  // 音频可视化大小改变
+  initCanvas()
+  if (isVisualizing.value) {
+    drawVoiceSpectrum()
+  }
 }
 
 function initWebsocket() {
@@ -1030,7 +1250,7 @@ function int16ArrayToBase64(pcmData: Int16Array): string {
 // }
 
 const apiClient = axios.create({
-  baseURL: 'http://192.168.0.102:3000', // 后端地址
+  baseURL: 'http://192.168.0.104:3000', // 后端地址
   withCredentials: true, // 携带 Cookie
   headers: {
     'Content-Type': 'application/json'
@@ -1093,7 +1313,9 @@ function cleanPlayer() {
 onMounted(() => {
   // 初始化，加载模型渲染
   init()
+  // 服务连接
   initWebsocket()
+  // 播放器
   initPlayer()
   document.addEventListener('keydown', keydownHandler)
 })
@@ -1154,7 +1376,7 @@ onUnmounted(() => {
 .hint {
   text-align: right;
   color: #aaa;
-  font-size: 0.9em;
+  font-size: 0.5em;
 }
 .input-section {
   margin-top: 15px;
@@ -1174,6 +1396,24 @@ onUnmounted(() => {
 
 .game-input:focus {
   outline: 2px solid gold;
+}
+
+.main-visualizer {
+  background: rgba(0, 0, 0, 0.2);
+
+  border-radius: 3px;
+  padding: 4px;
+  margin: 4px 0;
+  box-shadow: 0 8px 25px rgba(0, 0, 0, 0.3);
+}
+
+#voiceCanvas {
+  width: 100%;
+  height: 20px;
+  display: block;
+  margin: 0 auto;
+  border-radius: 1px;
+  background: rgba(0, 0, 0, 0.3);
 }
 
 .voice-btn {

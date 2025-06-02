@@ -9,12 +9,12 @@ export default defineConfig({
   server: {
     proxy: {
       '/api': {
-        target: 'http://192.168.0.102:3000',
+        target: 'http://192.168.0.104:3000',
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/api/, ''),
         // 强制设置请求头
         headers: {
-          Origin: 'http://192.168.0.102:3000' // 伪装成同源请求
+          Origin: 'http://192.168.0.104:3000' // 伪装成同源请求
         }
       }
     }

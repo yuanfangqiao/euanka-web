@@ -1,0 +1,668 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>居中对称语音频谱可视化</title>
+  <script src="https://unpkg.com/vue@3.2.31/dist/vue.global.js"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+    
+    body {
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      background: linear-gradient(135deg, #1a1a2e, #16213e, #0f3460);
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      padding: 20px;
+      color: #fff;
+      overflow-x: hidden;
+    }
+    
+    .container {
+      max-width: 1100px;
+      width: 100%;
+      text-align: center;
+    }
+    
+    header {
+      margin-bottom: 30px;
+      padding: 20px;
+      animation: fadeIn 1s ease;
+    }
+    
+    h1 {
+      font-size: 3rem;
+      margin-bottom: 10px;
+      text-shadow: 0 2px 10px rgba(0,0,0,0.3);
+      background: linear-gradient(90deg, #4cc9f0, #4361ee, #3a0ca3);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    
+    .subtitle {
+      font-size: 1.2rem;
+      opacity: 0.8;
+      max-width: 600px;
+      margin: 0 auto;
+      line-height: 1.6;
+    }
+    
+    .visualizer-container {
+      background: rgba(255, 255, 255, 0.05);
+      backdrop-filter: blur(12px);
+      border-radius: 20px;
+      padding: 30px;
+      box-shadow: 0 15px 35px rgba(0, 0, 0, 0.5);
+      margin-bottom: 30px;
+      overflow: hidden;
+      position: relative;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+    }
+    
+    .main-visualizer {
+      background: rgba(0, 0, 0, 0.2);
+      border-radius: 15px;
+      padding: 30px 20px;
+      margin: 20px 0;
+      box-shadow: 0 8px 25px rgba(0, 0, 0, 0.3);
+      position: relative;
+    }
+    
+    #voiceCanvas {
+      width: 100%;
+      height: 300px;
+      display: block;
+      margin: 0 auto;
+      border-radius: 10px;
+      background: rgba(0, 0, 0, 0.15);
+    }
+    
+    .center-highlight {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 200px;
+      height: 200px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(76, 201, 240, 0.15) 0%, rgba(0,0,0,0) 70%);
+      pointer-events: none;
+      z-index: 1;
+    }
+    
+    .controls {
+      display: flex;
+      justify-content: center;
+      gap: 20px;
+      margin-top: 25px;
+      flex-wrap: wrap;
+    }
+    
+    button {
+      background: linear-gradient(45deg, #4361ee, #3a0ca3);
+      color: white;
+      border: none;
+      padding: 12px 30px;
+      font-size: 1.1rem;
+      border-radius: 10px;
+      cursor: pointer;
+      transition: all 0.3s ease;
+      box-shadow: 0 5px 15px rgba(0, 0, 0, 0.3);
+      min-width: 160px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+    }
+    
+    button:hover {
+      transform: translateY(-3px);
+      box-shadow: 0 8px 20px rgba(67, 97, 238, 0.4);
+    }
+    
+    button:active {
+      transform: translateY(1px);
+    }
+    
+    button:disabled {
+      background: linear-gradient(45deg, #555, #777);
+      cursor: not-allowed;
+      transform: none;
+    }
+    
+    .status {
+      margin-top: 25px;
+      font-size: 1.2rem;
+      font-weight: bold;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 15px;
+    }
+    
+    .status-indicator {
+      display: inline-block;
+      width: 15px;
+      height: 15px;
+      border-radius: 50%;
+      background-color: #f72585;
+    }
+    
+    .status-indicator.active {
+      background-color: #4cc9f0;
+      box-shadow: 0 0 15px #4cc9f0;
+      animation: pulse 1.5s infinite;
+    }
+    
+    .stats {
+      display: flex;
+      justify-content: center;
+      gap: 30px;
+      margin-top: 25px;
+      flex-wrap: wrap;
+    }
+    
+    .stat-card {
+      background: rgba(255, 255, 255, 0.05);
+      border-radius: 15px;
+      padding: 15px 25px;
+      min-width: 160px;
+      box-shadow: 0 5px 15px rgba(0, 0, 0, 0.2);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+    }
+    
+    .stat-value {
+      font-size: 2rem;
+      font-weight: bold;
+      margin: 10px 0;
+      color: #4cc9f0;
+    }
+    
+    .stat-label {
+      font-size: 1rem;
+      opacity: 0.8;
+    }
+    
+    footer {
+      margin-top: 30px;
+      opacity: 0.7;
+      font-size: 0.9rem;
+    }
+    
+    .voice-indicator {
+      margin-top: 20px;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 15px;
+    }
+    
+    .indicator-bar {
+      width: 60%;
+      height: 12px;
+      background: rgba(255, 255, 255, 0.1);
+      border-radius: 6px;
+      overflow: hidden;
+      position: relative;
+    }
+    
+    .indicator-fill {
+      height: 100%;
+      width: 50%;
+      background: linear-gradient(90deg, #4361ee, #3a0ca3);
+      border-radius: 6px;
+      transition: width 0.2s ease;
+      box-shadow: 0 0 10px rgba(67, 97, 238, 0.5);
+    }
+    
+    .volume-text {
+      min-width: 60px;
+      font-weight: bold;
+      background: linear-gradient(90deg, #4cc9f0, #4361ee);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    
+    .visualizer-title {
+      position: absolute;
+      top: 20px;
+      left: 20px;
+      font-size: 1.2rem;
+      font-weight: bold;
+      background: linear-gradient(90deg, #4cc9f0, #4361ee);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    
+    .voice-pulse {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      background: rgba(76, 201, 240, 0.5);
+      z-index: 20;
+      pointer-events: none;
+    }
+    
+    @keyframes pulse {
+      0% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.1); opacity: 0.7; }
+      100% { transform: scale(1); opacity: 1; }
+    }
+    
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(20px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    
+    @keyframes wavePulse {
+      0% { transform: scale(1); opacity: 1; }
+      100% { transform: scale(1.5); opacity: 0; }
+    }
+    
+    @media (max-width: 768px) {
+      .controls {
+        flex-direction: column;
+        align-items: center;
+      }
+      
+      button {
+        width: 100%;
+        max-width: 300px;
+      }
+      
+      h1 {
+        font-size: 2.2rem;
+      }
+      
+      .indicator-bar {
+        width: 100%;
+      }
+      
+      #voiceCanvas {
+        height: 250px;
+      }
+      
+      .visualizer-title {
+        position: static;
+        margin-bottom: 15px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <div class="container">
+      <header>
+        <h1>居中对称语音频谱可视化</h1>
+        <p class="subtitle">专为语音交互设计的居中对称条形频谱，提供最佳感官体验</p>
+      </header>
+      
+      <main>
+        <div class="visualizer-container">
+          <div class="main-visualizer">
+            <div class="visualizer-title">语音频谱分析 <i class="fas fa-wave-square"></i></div>
+            <canvas id="voiceCanvas"></canvas>
+            <div class="center-highlight"></div>
+            <div class="voice-pulse" :style="{ transform: `translate(-50%, -50%) scale(${1 + volumeLevel/100})`, opacity: volumeLevel > 10 ? 0.5 : 0 }"></div>
+          </div>
+          
+          <div class="voice-indicator">
+            <div class="indicator-bar">
+              <div class="indicator-fill" :style="{ width: volumeLevel + '%' }"></div>
+            </div>
+            <div class="volume-text">{{ volumeLevel }}%</div>
+          </div>
+          
+          <div class="controls">
+            <button @click="startVisualization" :disabled="isVisualizing">
+              <i class="fas fa-microphone"></i>
+              <span v-if="!isVisualizing">开始语音分析</span>
+              <span v-else>分析中...</span>
+            </button>
+            <button @click="stopVisualization" :disabled="!isVisualizing">
+              <i class="fas fa-stop"></i>
+              停止分析
+            </button>
+            <button @click="toggleSensitivity">
+              <i class="fas fa-sliders-h"></i>
+              {{ sensitivityMode === 'normal' ? '高灵敏度' : '普通灵敏度' }}
+            </button>
+          </div>
+          
+          <div class="status">
+            <div class="status-indicator" :class="{ active: isVisualizing }"></div>
+            <div>{{ statusText }}</div>
+          </div>
+          
+          <div class="stats">
+            <div class="stat-card">
+              <div class="stat-value">{{ frequencyData.length }}</div>
+              <div class="stat-label">频率点数</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-value">{{ sensitivityMode === 'normal' ? '普通' : '高' }}</div>
+              <div class="stat-label">灵敏度</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-value">{{ centerIntensity }}%</div>
+              <div class="stat-label">中心强度</div>
+            </div>
+          </div>
+        </div>
+      </main>
+      
+      <footer>
+        <p>基于 Web Audio API 和 Vue 3.2 | 专为语音交互设计的居中对称频谱</p>
+      </footer>
+    </div>
+  </div>
+
+  <script>
+    const { createApp, ref, onMounted } = Vue;
+    
+    createApp({
+      setup() {
+        const isVisualizing = ref(false);
+        const statusText = ref('点击"开始语音分析"按钮启用麦克风');
+        const volumeLevel = ref(0);
+        const centerIntensity = ref(0);
+        const frequencyData = ref([]);
+        const sensitivityMode = ref('normal'); // 'normal' or 'high'
+        
+        let audioContext = null;
+        let analyser = null;
+        let microphone = null;
+        let canvas = null;
+        let ctx = null;
+        let animationId = null;
+        
+        // 初始化Canvas
+        const initCanvas = () => {
+          canvas = document.getElementById('voiceCanvas');
+          ctx = canvas.getContext('2d');
+          
+          // 设置Canvas尺寸
+          canvas.width = canvas.clientWidth;
+          canvas.height = canvas.clientHeight;
+        };
+        
+        // 开始语音分析
+        const startVisualization = async () => {
+          if (isVisualizing.value) return;
+          
+          try {
+            statusText.value = '正在请求麦克风权限...';
+            
+            // 获取用户媒体（麦克风）
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+            
+            // 创建音频上下文
+            audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            analyser = audioContext.createAnalyser();
+            
+            // 设置分析器参数
+            analyser.fftSize = 2048;
+            analyser.smoothingTimeConstant = 0.8;
+            
+            // 创建音频源
+            microphone = audioContext.createMediaStreamSource(stream);
+            
+            // 连接分析器
+            microphone.connect(analyser);
+            
+            // 设置频率数据数组
+            const bufferLength = analyser.frequencyBinCount;
+            frequencyData.value = new Uint8Array(bufferLength);
+            
+            // 开始可视化循环
+            isVisualizing.value = true;
+            statusText.value = '正在分析语音频谱...';
+            visualize();
+          } catch (err) {
+            console.error('获取麦克风权限失败:', err);
+            statusText.value = '错误：无法访问麦克风。请确保已授予权限。';
+          }
+        };
+        
+        // 停止语音分析
+        const stopVisualization = () => {
+          if (!isVisualizing.value) return;
+          
+          // 断开连接
+          if (microphone && analyser) {
+            microphone.disconnect();
+          }
+          
+          // 关闭音频上下文
+          if (audioContext) {
+            audioContext.close();
+          }
+          
+          // 取消动画循环
+          if (animationId) {
+            cancelAnimationFrame(animationId);
+            animationId = null;
+          }
+          
+          // 清除Canvas
+          if (ctx) {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+          }
+          
+          // 重置状态
+          isVisualizing.value = false;
+          volumeLevel.value = 0;
+          centerIntensity.value = 0;
+          frequencyData.value = [];
+          statusText.value = '分析已停止';
+        };
+        
+        // 切换灵敏度
+        const toggleSensitivity = () => {
+          sensitivityMode.value = sensitivityMode.value === 'normal' ? 'high' : 'normal';
+        };
+        
+        // 计算高斯权重（两边小中间大）
+        const gaussianWeight = (index, total, centerRatio = 0.5, width = 0.2) => {
+          const center = total * centerRatio;
+          const distance = Math.abs(index - center) / (total * width);
+          return Math.exp(-distance * distance);
+        };
+        
+        // 可视化循环
+        const visualize = () => {
+          if (!isVisualizing.value) return;
+          
+          // 获取频率数据
+          analyser.getByteFrequencyData(frequencyData.value);
+          
+          // 计算音量级别（0-100%）
+          let sum = 0;
+          let centerSum = 0;
+          const centerStart = Math.floor(frequencyData.value.length * 0.4);
+          const centerEnd = Math.floor(frequencyData.value.length * 0.6);
+          
+          for (let i = 0; i < frequencyData.value.length; i++) {
+            // 应用高斯权重（两边小中间大）
+            const weightedValue = frequencyData.value[i] * gaussianWeight(i, frequencyData.value.length);
+            sum += weightedValue;
+            
+            // 计算中心区域强度（人声主要频率）
+            if (i >= centerStart && i <= centerEnd) {
+              centerSum += frequencyData.value[i];
+            }
+          }
+          
+          const average = sum / frequencyData.value.length;
+          volumeLevel.value = Math.min(100, Math.round(average * 100 / 128));
+          
+          // 计算中心区域强度百分比
+          const centerAvg = centerSum / (centerEnd - centerStart + 1);
+          centerIntensity.value = Math.min(100, Math.round(centerAvg * 100 / 128));
+          
+          // 绘制语音频谱
+          drawVoiceSpectrum();
+          
+          // 继续循环
+          animationId = requestAnimationFrame(visualize);
+        };
+        
+        // 绘制居中对称条形频谱
+        const drawVoiceSpectrum = () => {
+          const width = canvas.width;
+          const height = canvas.height;
+          const centerX = width / 2;
+          
+          // 清除画布
+          ctx.clearRect(0, 0, width, height);
+          
+          // 绘制背景
+          const bgGradient = ctx.createLinearGradient(0, 0, 0, height);
+          bgGradient.addColorStop(0, '#1a1a2e');
+          bgGradient.addColorStop(1, '#0f3460');
+          ctx.fillStyle = bgGradient;
+          ctx.fillRect(0, 0, width, height);
+          
+          // 绘制网格线
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
+          ctx.lineWidth = 1;
+          
+          // 水平网格线
+          for (let y = 0; y < height; y += height / 8) {
+            ctx.beginPath();
+            ctx.moveTo(0, y);
+            ctx.lineTo(width, y);
+            ctx.stroke();
+          }
+          
+          // 垂直网格线
+          for (let x = 0; x < width; x += width / 16) {
+            ctx.beginPath();
+            ctx.moveTo(x, 0);
+            ctx.lineTo(x, height);
+            ctx.stroke();
+          }
+          
+          // 绘制频谱条（居中对称）
+          const barCount = 21; // 奇数确保对称
+          const maxBarHeight = height * 0.8;
+          const barWidth = Math.min(20, (width * 0.8) / barCount);
+          const barSpacing = (width - barWidth * barCount) / (barCount + 1);
+          
+          // 计算灵敏度系数
+          const sensitivity = sensitivityMode.value === 'high' ? 1.8 : 1.2;
+          
+          // 从中心向两侧绘制
+          for (let i = 0; i < barCount; i++) {
+            // 计算当前条形位置（从中心开始）
+            const barIndex = i - Math.floor(barCount / 2);
+            const distanceFromCenter = Math.abs(barIndex);
+            
+            // 计算当前条形对应的频率范围
+            const startIndex = Math.floor((i / barCount) * frequencyData.value.length);
+            const endIndex = Math.floor(((i + 1) / barCount) * frequencyData.value.length);
+            
+            // 计算该频率范围内的平均值
+            let sum = 0;
+            for (let j = startIndex; j < endIndex; j++) {
+              sum += frequencyData.value[j];
+            }
+            const average = sum / (endIndex - startIndex);
+            
+            // 应用高斯权重（中心权重高）
+            const weight = gaussianWeight(i, barCount, 0.5, 0.3);
+            const weightedValue = average * weight * sensitivity;
+            
+            // 计算条形高度（限制在canvas高度范围内）
+            const barHeight = Math.min(maxBarHeight, weightedValue * (height / 150));
+            
+            // 计算位置
+            const x = centerX + barIndex * (barWidth + barSpacing) - barWidth / 2;
+            const y = height - barHeight;
+            
+            // 创建渐变（根据位置使用不同颜色）
+            const barGradient = ctx.createLinearGradient(0, y, 0, y + barHeight);
+            
+            if (distanceFromCenter === 0) {
+              // 中心条 - 亮蓝色
+              barGradient.addColorStop(0, '#4cc9f0');
+              barGradient.addColorStop(1, '#4361ee');
+            } else if (distanceFromCenter <= 2) {
+              // 靠近中心 - 紫色
+              barGradient.addColorStop(0, '#7209b7');
+              barGradient.addColorStop(1, '#3a0ca3');
+            } else {
+              // 边缘条 - 深蓝色
+              barGradient.addColorStop(0, '#3a0ca3');
+              barGradient.addColorStop(1, '#1d3557');
+            }
+            
+            ctx.fillStyle = barGradient;
+            
+            // 绘制圆角矩形
+            const borderRadius = barWidth * 0.2;
+            ctx.beginPath();
+            ctx.moveTo(x + borderRadius, y);
+            ctx.lineTo(x + barWidth - borderRadius, y);
+            ctx.quadraticCurveTo(x + barWidth, y, x + barWidth, y + borderRadius);
+            ctx.lineTo(x + barWidth, y + barHeight);
+            ctx.lineTo(x, y + barHeight);
+            ctx.lineTo(x, y + borderRadius);
+            ctx.quadraticCurveTo(x, y, x + borderRadius, y);
+            ctx.closePath();
+            ctx.fill();
+            
+            // 添加顶部高光
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.2)';
+            ctx.fillRect(x, y, barWidth, 2);
+          }
+          
+          // 绘制中心线
+          ctx.strokeStyle = 'rgba(76, 201, 240, 0.3)';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(centerX, 0);
+          ctx.lineTo(centerX, height);
+          ctx.stroke();
+        };
+        
+        // 在组件挂载时初始化Canvas
+        onMounted(() => {
+          initCanvas();
+          
+          // 处理窗口大小变化
+          window.addEventListener('resize', () => {
+            initCanvas();
+            if (isVisualizing.value) {
+              drawVoiceSpectrum();
+            }
+          });
+        });
+        
+        return {
+          isVisualizing,
+          statusText,
+          volumeLevel,
+          centerIntensity,
+          frequencyData,
+          sensitivityMode,
+          startVisualization,
+          stopVisualization,
+          toggleSensitivity
+        };
+      }
+    }).mount('#app');
+  </script>
+</body>
+</html>

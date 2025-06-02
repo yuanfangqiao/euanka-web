@@ -1,0 +1,574 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>音频频谱可视化</title>
+  <script src="https://unpkg.com/vue@3.2.31/dist/vue.global.js"></script>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+    
+    body {
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      background: linear-gradient(135deg, #1a2a6c, #b21f1f, #1a2a6c);
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      padding: 20px;
+      color: #fff;
+      overflow-x: hidden;
+    }
+    
+    .container {
+      max-width: 1200px;
+      width: 100%;
+      text-align: center;
+    }
+    
+    header {
+      margin-bottom: 30px;
+      padding: 20px;
+      animation: fadeIn 1s ease;
+    }
+    
+    h1 {
+      font-size: 3rem;
+      margin-bottom: 10px;
+      text-shadow: 0 2px 10px rgba(0,0,0,0.3);
+      background: linear-gradient(90deg, #ff8a00, #e52e71);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    
+    .subtitle {
+      font-size: 1.2rem;
+      opacity: 0.8;
+      max-width: 600px;
+      margin: 0 auto;
+      line-height: 1.6;
+    }
+    
+    .visualizer-container {
+      background: rgba(0, 0, 0, 0.25);
+      backdrop-filter: blur(10px);
+      border-radius: 20px;
+      padding: 30px;
+      box-shadow: 0 15px 35px rgba(0, 0, 0, 0.5);
+      margin-bottom: 30px;
+      overflow: hidden;
+      position: relative;
+    }
+    
+    .canvas-container {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 20px;
+      justify-content: center;
+      margin: 30px 0;
+    }
+    
+    .canvas-wrapper {
+      background: rgba(0, 0, 0, 0.2);
+      border-radius: 15px;
+      padding: 15px;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.3);
+    }
+    
+    .canvas-title {
+      margin-bottom: 15px;
+      font-size: 1.4rem;
+      color: #ff8a00;
+      font-weight: bold;
+    }
+    
+    canvas {
+      background: rgba(0, 0, 0, 0.3);
+      border-radius: 10px;
+      display: block;
+      box-shadow: 0 5px 15px rgba(0, 0, 0, 0.2);
+    }
+    
+    #spectrumCanvas {
+      width: 500px;
+      height: 300px;
+    }
+    
+    #waveCanvas {
+      width: 500px;
+      height: 300px;
+    }
+    
+    .controls {
+      display: flex;
+      justify-content: center;
+      gap: 20px;
+      margin-top: 20px;
+      flex-wrap: wrap;
+    }
+    
+    button {
+      background: linear-gradient(45deg, #ff8a00, #e52e71);
+      color: white;
+      border: none;
+      padding: 12px 30px;
+      font-size: 1.1rem;
+      border-radius: 50px;
+      cursor: pointer;
+      transition: all 0.3s ease;
+      box-shadow: 0 5px 15px rgba(0, 0, 0, 0.2);
+      min-width: 180px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+    }
+    
+    button:hover {
+      transform: translateY(-3px);
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.3);
+    }
+    
+    button:active {
+      transform: translateY(1px);
+    }
+    
+    button:disabled {
+      background: linear-gradient(45deg, #555, #777);
+      cursor: not-allowed;
+      transform: none;
+    }
+    
+    .status {
+      margin-top: 25px;
+      font-size: 1.2rem;
+      font-weight: bold;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 15px;
+    }
+    
+    .status-indicator {
+      display: inline-block;
+      width: 15px;
+      height: 15px;
+      border-radius: 50%;
+      background-color: #e52e71;
+    }
+    
+    .status-indicator.active {
+      background-color: #00ff00;
+      box-shadow: 0 0 10px #00ff00;
+      animation: pulse 1.5s infinite;
+    }
+    
+    .stats {
+      display: flex;
+      justify-content: center;
+      gap: 30px;
+      margin-top: 25px;
+      flex-wrap: wrap;
+    }
+    
+    .stat-card {
+      background: rgba(0, 0, 0, 0.2);
+      border-radius: 15px;
+      padding: 15px 25px;
+      min-width: 180px;
+      box-shadow: 0 5px 15px rgba(0, 0, 0, 0.2);
+    }
+    
+    .stat-value {
+      font-size: 2rem;
+      font-weight: bold;
+      margin: 10px 0;
+      color: #ff8a00;
+    }
+    
+    .stat-label {
+      font-size: 1rem;
+      opacity: 0.8;
+    }
+    
+    footer {
+      margin-top: 30px;
+      opacity: 0.7;
+      font-size: 0.9rem;
+    }
+    
+    @keyframes pulse {
+      0% { transform: scale(1); }
+      50% { transform: scale(1.2); }
+      100% { transform: scale(1); }
+    }
+    
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(20px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    
+    @media (max-width: 768px) {
+      .canvas-container {
+        flex-direction: column;
+        align-items: center;
+      }
+      
+      #spectrumCanvas, #waveCanvas {
+        width: 100%;
+        max-width: 400px;
+        height: 250px;
+      }
+      
+      h1 {
+        font-size: 2.2rem;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <div class="container">
+      <header>
+        <h1>音频频谱可视化</h1>
+        <p class="subtitle">实时音频频谱分析和波形可视化，展示声音的频率分布和波形特征</p>
+      </header>
+      
+      <main>
+        <div class="visualizer-container">
+          <div class="canvas-container">
+            <div class="canvas-wrapper">
+              <div class="canvas-title">频谱分析</div>
+              <canvas id="spectrumCanvas"></canvas>
+            </div>
+            <div class="canvas-wrapper">
+              <div class="canvas-title">波形可视化</div>
+              <canvas id="waveCanvas"></canvas>
+            </div>
+          </div>
+          
+          <div class="controls">
+            <button @click="startVisualization" :disabled="isVisualizing">
+              <span v-if="!isVisualizing">开始可视化</span>
+              <span v-else>正在运行...</span>
+            </button>
+            <button @click="stopVisualization" :disabled="!isVisualizing">停止</button>
+            <button @click="toggleVisualizationMode">{{ visualizationMode === 'bars' ? '切换为圆形' : '切换为条形' }}</button>
+          </div>
+          
+          <div class="status">
+            <div class="status-indicator" :class="{ active: isVisualizing }"></div>
+            <div>{{ statusText }}</div>
+          </div>
+          
+          <div class="stats">
+            <div class="stat-card">
+              <div class="stat-value">{{ volumeLevel }}%</div>
+              <div class="stat-label">音量强度</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-value">{{ frequencyData.length }}</div>
+              <div class="stat-label">频率点数</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-value">{{ visualizationMode === 'bars' ? '条形图' : '圆形图' }}</div>
+              <div class="stat-label">显示模式</div>
+            </div>
+          </div>
+        </div>
+      </main>
+      
+      <footer>
+        <p>基于 Web Audio API 和 Vue 3.2 | 实时音频频谱可视化</p>
+      </footer>
+    </div>
+  </div>
+
+  <script>
+    const { createApp, ref, onMounted, computed } = Vue;
+    
+    createApp({
+      setup() {
+        const isVisualizing = ref(false);
+        const statusText = ref('点击"开始可视化"按钮启用麦克风');
+        const volumeLevel = ref(0);
+        const frequencyData = ref([]);
+        const visualizationMode = ref('bars'); // 'bars' or 'circle'
+        
+        let audioContext = null;
+        let analyser = null;
+        let microphone = null;
+        let javascriptNode = null;
+        let spectrumCanvas = null;
+        let spectrumCtx = null;
+        let waveCanvas = null;
+        let waveCtx = null;
+        
+        // 初始化Canvas
+        const initCanvas = () => {
+          spectrumCanvas = document.getElementById('spectrumCanvas');
+          spectrumCtx = spectrumCanvas.getContext('2d');
+          waveCanvas = document.getElementById('waveCanvas');
+          waveCtx = waveCanvas.getContext('2d');
+          
+          // 设置Canvas尺寸
+          spectrumCanvas.width = spectrumCanvas.clientWidth;
+          spectrumCanvas.height = spectrumCanvas.clientHeight;
+          waveCanvas.width = waveCanvas.clientWidth;
+          waveCanvas.height = waveCanvas.clientHeight;
+        };
+        
+        // 开始音频可视化
+        const startVisualization = async () => {
+          if (isVisualizing.value) return;
+          
+          try {
+            statusText.value = '正在请求麦克风权限...';
+            
+            // 获取用户媒体（麦克风）
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+            
+            // 创建音频上下文
+            audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            analyser = audioContext.createAnalyser();
+            
+            // 设置分析器参数
+            analyser.fftSize = 2048;
+            analyser.smoothingTimeConstant = 0.8;
+            
+            // 创建音频源
+            microphone = audioContext.createMediaStreamSource(stream);
+            
+            // 连接分析器
+            microphone.connect(analyser);
+            
+            // 设置频率数据数组
+            const bufferLength = analyser.frequencyBinCount;
+            frequencyData.value = new Uint8Array(bufferLength);
+            
+            // 开始可视化循环
+            isVisualizing.value = true;
+            statusText.value = '正在可视化音频...';
+            visualize();
+          } catch (err) {
+            console.error('获取麦克风权限失败:', err);
+            statusText.value = '错误：无法访问麦克风。请确保已授予权限。';
+          }
+        };
+        
+        // 停止音频可视化
+        const stopVisualization = () => {
+          if (!isVisualizing.value) return;
+          
+          // 断开连接
+          if (microphone && analyser) {
+            microphone.disconnect();
+          }
+          
+          // 关闭音频上下文
+          if (audioContext) {
+            audioContext.close();
+          }
+          
+          // 清除Canvas
+          if (spectrumCtx) {
+            spectrumCtx.clearRect(0, 0, spectrumCanvas.width, spectrumCanvas.height);
+          }
+          if (waveCtx) {
+            waveCtx.clearRect(0, 0, waveCanvas.width, waveCanvas.height);
+          }
+          
+          // 重置状态
+          isVisualizing.value = false;
+          volumeLevel.value = 0;
+          frequencyData.value = [];
+          statusText.value = '可视化已停止';
+        };
+        
+        // 切换可视化模式
+        const toggleVisualizationMode = () => {
+          visualizationMode.value = visualizationMode.value === 'bars' ? 'circle' : 'bars';
+        };
+        
+        // 可视化循环
+        const visualize = () => {
+          if (!isVisualizing.value) return;
+          
+          // 获取频率数据
+          analyser.getByteFrequencyData(frequencyData.value);
+          
+          // 计算音量级别（0-100%）
+          let sum = 0;
+          for (let i = 0; i < frequencyData.value.length; i++) {
+            sum += frequencyData.value[i];
+          }
+          const average = sum / frequencyData.value.length;
+          volumeLevel.value = Math.min(100, Math.round(average * 100 / 128));
+          
+          // 绘制频谱
+          drawSpectrum();
+          
+          // 绘制波形
+          drawWaveform();
+          
+          // 继续循环
+          requestAnimationFrame(visualize);
+        };
+        
+        // 绘制频谱图
+        const drawSpectrum = () => {
+          const width = spectrumCanvas.width;
+          const height = spectrumCanvas.height;
+          
+          // 清除画布
+          spectrumCtx.clearRect(0, 0, width, height);
+          
+          // 绘制背景
+          const gradient = spectrumCtx.createLinearGradient(0, 0, 0, height);
+          gradient.addColorStop(0, '#1a2a6c');
+          gradient.addColorStop(1, '#b21f1f');
+          spectrumCtx.fillStyle = gradient;
+          spectrumCtx.fillRect(0, 0, width, height);
+          
+          // 根据模式绘制频谱
+          if (visualizationMode.value === 'bars') {
+            drawBarSpectrum(width, height);
+          } else {
+            drawCircleSpectrum(width, height);
+          }
+        };
+        
+        // 绘制条形频谱
+        const drawBarSpectrum = (width, height) => {
+          const barWidth = (width / frequencyData.value.length) * 2.5;
+          let barHeight;
+          let x = 0;
+          
+          for (let i = 0; i < frequencyData.value.length; i++) {
+            barHeight = frequencyData.value[i] * (height / 256);
+            
+            // 创建渐变
+            const gradient = spectrumCtx.createLinearGradient(0, height - barHeight, 0, height);
+            gradient.addColorStop(0, '#ff8a00');
+            gradient.addColorStop(1, '#e52e71');
+            
+            spectrumCtx.fillStyle = gradient;
+            spectrumCtx.fillRect(x, height - barHeight, barWidth, barHeight);
+            
+            x += barWidth + 1;
+          }
+        };
+        
+        // 绘制圆形频谱
+        const drawCircleSpectrum = (width, height) => {
+          const centerX = width / 2;
+          const centerY = height / 2;
+          const maxRadius = Math.min(width, height) * 0.4;
+          
+          for (let i = 0; i < frequencyData.value.length; i++) {
+            const value = frequencyData.value[i];
+            const percent = value / 256;
+            const angle = (i / frequencyData.value.length) * Math.PI * 2;
+            const radius = maxRadius * percent;
+            
+            const x = centerX + Math.cos(angle) * radius;
+            const y = centerY + Math.sin(angle) * radius;
+            
+            // 创建渐变
+            const gradient = spectrumCtx.createRadialGradient(
+              centerX, centerY, 0,
+              centerX, centerY, maxRadius
+            );
+            gradient.addColorStop(0, '#ff8a00');
+            gradient.addColorStop(1, '#e52e71');
+            
+            // 绘制点
+            spectrumCtx.beginPath();
+            spectrumCtx.fillStyle = gradient;
+            spectrumCtx.arc(x, y, 2 + (percent * 3), 0, Math.PI * 2);
+            spectrumCtx.fill();
+          }
+        };
+        
+        // 绘制波形图
+        const drawWaveform = () => {
+          const width = waveCanvas.width;
+          const height = waveCanvas.height;
+          
+          // 获取波形数据
+          const waveformData = new Uint8Array(analyser.frequencyBinCount);
+          analyser.getByteTimeDomainData(waveformData);
+          
+          // 清除画布
+          waveCtx.clearRect(0, 0, width, height);
+          
+          // 绘制背景
+          const gradient = waveCtx.createLinearGradient(0, 0, width, 0);
+          gradient.addColorStop(0, '#1a2a6c');
+          gradient.addColorStop(1, '#b21f1f');
+          waveCtx.fillStyle = gradient;
+          waveCtx.fillRect(0, 0, width, height);
+          
+          // 绘制波形
+          waveCtx.lineWidth = 3;
+          waveCtx.strokeStyle = '#ff8a00';
+          waveCtx.beginPath();
+          
+          const sliceWidth = width / waveformData.length;
+          let x = 0;
+          
+          for (let i = 0; i < waveformData.length; i++) {
+            const v = waveformData[i] / 128.0;
+            const y = v * height / 2;
+            
+            if (i === 0) {
+              waveCtx.moveTo(x, y);
+            } else {
+              waveCtx.lineTo(x, y);
+            }
+            
+            x += sliceWidth;
+          }
+          
+          waveCtx.lineTo(width, height / 2);
+          waveCtx.stroke();
+          
+          // 绘制音量指示器
+          const indicatorHeight = height * (volumeLevel.value / 100);
+          waveCtx.fillStyle = 'rgba(255, 138, 0, 0.3)';
+          waveCtx.fillRect(width - 30, height - indicatorHeight, 20, indicatorHeight);
+        };
+        
+        // 在组件挂载时初始化Canvas
+        onMounted(() => {
+          initCanvas();
+          
+          // 处理窗口大小变化
+          window.addEventListener('resize', () => {
+            initCanvas();
+            if (isVisualizing.value) {
+              drawSpectrum();
+              drawWaveform();
+            }
+          });
+        });
+        
+        return {
+          isVisualizing,
+          statusText,
+          volumeLevel,
+          frequencyData,
+          visualizationMode,
+          startVisualization,
+          stopVisualization,
+          toggleVisualizationMode
+        };
+      }
+    }).mount('#app');
+  </script>
+</body>
+</html>
