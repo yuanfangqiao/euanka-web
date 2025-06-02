@@ -211,6 +211,8 @@ function init() {
   mesh.receiveShadow = true
   scene.add(mesh)
 
+  // 3D 文字显示
+  /*
   const loader = new FontLoader()
   loader.load('./font/gentilis_regular.typeface.json', function (font) {
     const textGeo = new TextGeometry('hello', {
@@ -235,6 +237,7 @@ function init() {
     mesh.receiveShadow = true
     scene.add(mesh)
   })
+    */
 
   // 模型加载
   let dracoLoader = new DRACOLoader()
