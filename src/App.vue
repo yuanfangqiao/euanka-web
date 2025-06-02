@@ -638,7 +638,14 @@ const startRecording = async () => {
   initCanvas()
 
   // 获取用户音频流
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: {
+      echoCancellation: true, // 启用 WebRTC 内置 AEC
+      noiseSuppression: true, // 可选：降噪
+      autoGainControl: true, // 可选：自动增益控制
+      channelCount: 1 // 单声道（降低带宽）
+    }
+  })
   // 创建 AudioContext 和 MediaStreamAudioSourceNode
   audioContext = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 })
 
