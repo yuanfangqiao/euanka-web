@@ -2,12 +2,14 @@
   <div class="game-container">
     <!-- 对话框组件 -->
     <div id="dialog" class="dialog-container">
-      <div class="dialog-content">
+      <div class="speaker-container">
         <div class="speaker">{{ currentSpeaker }}</div>
         <div class="message">{{ currentMessage }}</div>
+      </div>
 
-        <!-- 输入区域 -->
-        <div class="input-section">
+      <!-- 输入区域 -->
+      <div class="input-section">
+        <div class="input-text">
           <input
             type="text"
             v-model="playerInput"
@@ -30,16 +32,16 @@
             O {{ voiceButtonText }}
           </button>
         </div>
-
         <div class="main-visualizer">
           <canvas id="voiceCanvas"></canvas>
         </div>
-<!-- 
+      </div>
+
+      <!-- 
         <div class="hint">
           {{ inputHint }}
           <span v-if="isRecording" class="recording-indicator">● 录音中</span>
         </div> -->
-      </div>
     </div>
 
     <!-- Three.js 画布容器 -->
@@ -150,7 +152,7 @@ function showDialog(speaker, message) {
   const dialog = document.getElementById('dialog')
   dialog.querySelector('.speaker').textContent = speaker
   dialog.querySelector('.message').textContent = message
-  dialog.style.display = 'block'
+  dialog.style.display = 'grid'
   isDialogOpen = true
 }
 
@@ -1352,13 +1354,23 @@ onUnmounted(() => {
   left: 50%;
   transform: translateX(-50%);
   width: 500px;
+  border-radius: 10px;
+  color: white;
+  padding: 20px;
+  display: none; /* 默认隐藏 */
+  grid-template-rows: 3fr 2fr;
+  z-index: 1000;
+}
+
+.speaker-container {
   background: rgba(0, 0, 0, 0.8);
   border: 2px solid gold;
   border-radius: 10px;
   color: white;
   padding: 20px;
-  display: none; /* 默认隐藏 */
+  display: flex; /* 默认隐藏 */
   z-index: 1000;
+  flex-direction: column;
 }
 
 .speaker {
@@ -1379,14 +1391,27 @@ onUnmounted(() => {
   font-size: 0.5em;
 }
 .input-section {
-  margin-top: 15px;
+  background: rgba(0, 0, 0, 0.8);
+  border: 2px solid gold;
+  border-radius: 10px;
+  margin-top: 10px;
+  display: flex;
+  gap: 2px;
+  flex-direction: column;
+}
+
+.input-text {
+  margin-top: 10px;
   display: flex;
   gap: 10px;
+  flex-direction: row;
+  margin-left: 10px;
+  margin-right: 10px;
 }
 
 .game-input {
-  flex: 1;
-  padding: 8px 12px;
+  flex: 1; /* 输入框占满剩余空间 */
+  padding: 5px 5px;
   background: rgba(255, 255, 255, 0.1);
   border: 1px solid #444;
   border-radius: 4px;
@@ -1395,7 +1420,11 @@ onUnmounted(() => {
 }
 
 .game-input:focus {
+  flex: 1; /* 输入框占满剩余空间 */
   outline: 2px solid gold;
+  padding: 8px; /* 输入框内边距 */
+  border: 1px solid #ccc;
+  border-radius: 4px;
 }
 
 .main-visualizer {
@@ -1414,9 +1443,11 @@ onUnmounted(() => {
   margin: 0 auto;
   border-radius: 1px;
   background: rgba(0, 0, 0, 0.3);
+  border-radius: 5px;
 }
 
 .voice-btn {
+  flex-shrink: 0; /* 防止按钮被压缩 */
   background: rgba(0, 128, 0, 0.3);
   border: 1px solid #4caf50;
   color: white;
