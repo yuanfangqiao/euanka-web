@@ -5,6 +5,9 @@
       <div class="speaker-container">
         <div class="speaker">{{ currentSpeaker }}</div>
         <div class="message">{{ currentMessage }}</div>
+        <div class="speaker-visualizer">
+          <canvas id="speaker-voiceCanvas"></canvas>
+        </div>
       </div>
 
       <!-- 输入区域 -->
@@ -145,6 +148,23 @@ const frequencyData = ref([])
 const sensitivityMode = ref('normal') // 'normal' or 'high'
 let microphone = null
 const centerIntensity = ref(0)
+
+// 远端音频可视化
+const remoteFrequencyCount = ref(0)
+// const remoteAudio = ref(null)
+// let remotePeakValue = 0
+// let remoteDataArray = []
+const remoteDataArrayRef = ref([])
+let remoteAnimationId = null
+let remoteAudioContext = null
+let remoteAnalyser = null
+let remoteSource = null
+let remoteAudioElement = null
+const isPlaying = ref(false)
+const remoteVolume = ref(0)
+const remoteIntensity = ref(0)
+let audioCanvas = null
+let audioCanvasCtx = null
 
 // 显示对话框
 function showDialog(speaker, message) {
@@ -370,6 +390,8 @@ const drawVoiceSpectrum = () => {
   // 计算灵敏度系数
   const sensitivity = sensitivityMode.value === 'high' ? 1.8 : 1.2
 
+  // console.log('frequencyData.value.length', frequencyData.value.length)
+
   for (let i = 0; i < barCount; i++) {
     // 计算当前条形对应的频率范围
     const startIndex = Math.floor((i / barCount) * frequencyData.value.length)
@@ -381,6 +403,7 @@ const drawVoiceSpectrum = () => {
       sum += frequencyData.value[j]
     }
     const average = sum / (endIndex - startIndex)
+    // console.log('drawVoiceSpectrum, average,', average)
 
     // 应用高斯权重（两边小中间大）
     const weight = gaussianWeight(i, barCount)
@@ -717,11 +740,11 @@ const startRecordingBak = async () => {
         if (input && input.length > 0) {
           const channelData = input[0];
           const buffer = new Int16Array(channelData.length);
-          
+
           for (let i = 0; i < channelData.length; i++) {
             buffer[i] = Math.min(1, Math.max(-1, channelData[i])) * 0x7FFF;
           }
-          
+
           // 发送原始 PCM 数据（Int16Array）
           this.port.postMessage(buffer);
         }
@@ -1281,11 +1304,204 @@ const sendAudioData = async (audioBase64) => {
   }
 }
 
+// 初始化远程音频分析
+const initRemoteAnalysis = () => {
+  // 创建新的音频上下文
+  remoteAudioContext = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 })
+  remoteAnalyser = remoteAudioContext.createAnalyser()
+  remoteAnalyser.fftSize = 2048
+  remoteAnalyser.smoothingTimeConstant = 0.85
+
+  // 创建媒体元素源
+  remoteSource = remoteAudioContext.createMediaElementSource(audioRef.value)
+
+  // 1. 断开媒体元素的默认输出
+  // audioRef.value.disconnect()
+
+  // 连接分析器和目的地
+  remoteSource.connect(remoteAnalyser)
+  remoteAnalyser.connect(remoteAudioContext.destination)
+
+  // 设置频率数据数组
+  const bufferLength = remoteAnalyser.frequencyBinCount
+  remoteFrequencyCount.value = bufferLength
+  remoteDataArrayRef.value = new Uint8Array(bufferLength)
+}
+
+// 远程播放可视化
+const visualizeRemote = () => {
+  // if (!isVisualizing.value) return
+
+  // console.log('visualize')
+
+  // 获取频率数据
+  remoteAnalyser.getByteFrequencyData(remoteDataArrayRef.value)
+  const isAllZero = remoteDataArrayRef.value.every((val) => val === 0)
+  if (!isAllZero) {
+    // console.log('!isAllZero')
+  }
+
+  // 计算音量级别（0-100%）
+  let sum = 0
+  let centerSum = 0
+  const centerStart = Math.floor(remoteDataArrayRef.value.length * 0.4)
+  const centerEnd = Math.floor(remoteDataArrayRef.value.length * 0.6)
+
+  for (let i = 0; i < remoteDataArrayRef.value.length; i++) {
+    // 应用高斯权重（两边小中间大）
+    const weightedValue = remoteDataArrayRef.value[i] * gaussianWeight(i, remoteDataArrayRef.value.length)
+    sum += weightedValue
+
+    // 计算中心区域强度（人声主要频率）
+    if (i >= centerStart && i <= centerEnd) {
+      centerSum += remoteDataArrayRef.value[i]
+    }
+  }
+
+  // console.log('remoteDataArrayRef', remoteDataArrayRef)
+
+  const average = sum / remoteDataArrayRef.value.length
+  remoteVolume.value = Math.min(100, Math.round((average * 100) / 128))
+
+  // 计算中心区域强度百分比
+  const centerAvg = centerSum / (centerEnd - centerStart + 1)
+  remoteIntensity.value = Math.min(100, Math.round((centerAvg * 100) / 128))
+
+  // 绘制语音频谱
+  drawAudioSpectrum()
+
+  // 继续循环
+  remoteAnimationId = requestAnimationFrame(visualizeRemote)
+}
+
+// 绘制语音频谱（两边小中间大）
+const drawAudioSpectrum = () => {
+  const width = audioCanvas.width
+  const height = audioCanvas.height
+  const centerY = height / 2
+  // console.log('drawVoiceSpectrum')
+
+  // 清除画布
+  audioCanvasCtx.clearRect(0, 0, width, height)
+
+  // 绘制背景
+  const gradient = audioCanvasCtx.createLinearGradient(0, 0, 0, height)
+  gradient.addColorStop(0, '#0f0c29')
+  gradient.addColorStop(1, '#24243e')
+  audioCanvasCtx.fillStyle = gradient
+  audioCanvasCtx.fillRect(0, 0, width, height)
+
+  // 绘制频谱曲线
+  audioCanvasCtx.beginPath()
+
+  // 计算条形宽度和间距
+  const barCount = 80 // 减少条形数量，使效果更平滑
+  const barWidth = width / barCount
+  const spacing = 0
+
+  // 计算灵敏度系数
+  const sensitivity = sensitivityMode.value === 'high' ? 1.8 : 1.2
+
+  // console.log('remoteDataArrayRef.value.length', remoteDataArrayRef.value.length)
+
+  for (let i = 0; i < barCount; i++) {
+    // 计算当前条形对应的频率范围
+    const startIndex = Math.floor((i / barCount) * remoteDataArrayRef.value.length)
+    const endIndex = Math.floor(((i + 1) / barCount) * remoteDataArrayRef.value.length)
+
+    // 计算该频率范围内的平均值
+    let sum = 0
+    for (let j = startIndex; j < endIndex; j++) {
+      sum += remoteDataArrayRef.value[j]
+    }
+    const average = sum / (endIndex - startIndex)
+    // console.log('drawAudioSpectrum, average,', average)
+
+    // 应用高斯权重（两边小中间大）
+    const weight = gaussianWeight(i, barCount)
+    const weightedValue = average * weight * sensitivity
+
+    // 计算条形高度（限制在canvas高度范围内）
+    const barHeight = Math.min(height * 0.9, weightedValue * (height / 150))
+
+    // 计算位置（两边低中间高）
+    const x = i * (barWidth + spacing)
+    const y = centerY - barHeight / 2
+
+    // 创建渐变（中间暖色，两边冷色）
+    const barGradient = audioCanvasCtx.createLinearGradient(x, y, x, y + barHeight)
+
+    // 根据位置使用不同颜色
+    const positionRatio = i / barCount
+    if (positionRatio < 0.3) {
+      barGradient.addColorStop(0, '#12c2e9')
+      barGradient.addColorStop(1, '#12c2e980')
+    } else if (positionRatio > 0.7) {
+      barGradient.addColorStop(0, '#f64f59')
+      barGradient.addColorStop(1, '#f64f5980')
+    } else {
+      barGradient.addColorStop(0, '#c471ed')
+      barGradient.addColorStop(1, '#c471ed80')
+    }
+
+    audioCanvasCtx.fillStyle = barGradient
+
+    // 绘制圆角矩形
+    const borderRadius = barWidth * 0.3
+    audioCanvasCtx.beginPath()
+    audioCanvasCtx.moveTo(x + borderRadius, y)
+    audioCanvasCtx.lineTo(x + barWidth - borderRadius, y)
+    audioCanvasCtx.quadraticCurveTo(x + barWidth, y, x + barWidth, y + borderRadius)
+    audioCanvasCtx.lineTo(x + barWidth, y + barHeight - borderRadius)
+    audioCanvasCtx.quadraticCurveTo(x + barWidth, y + barHeight, x + barWidth - borderRadius, y + barHeight)
+    audioCanvasCtx.lineTo(x + borderRadius, y + barHeight)
+    audioCanvasCtx.quadraticCurveTo(x, y + barHeight, x, y + barHeight - borderRadius)
+    audioCanvasCtx.lineTo(x, y + borderRadius)
+    audioCanvasCtx.quadraticCurveTo(x, y, x + borderRadius, y)
+    audioCanvasCtx.closePath()
+    audioCanvasCtx.fill()
+  }
+
+  // 绘制中心指示器
+  const centerX = width / 2
+  audioCanvasCtx.beginPath()
+  audioCanvasCtx.arc(centerX, centerY, 2, 0, Math.PI * 2)
+  audioCanvasCtx.fillStyle = 'rgba(255, 255, 255, 0.2)'
+  audioCanvasCtx.fill()
+
+  audioCanvasCtx.beginPath()
+  audioCanvasCtx.arc(centerX, centerY, 2, 0, Math.PI * 2)
+  audioCanvasCtx.fillStyle = '#c471ed'
+  audioCanvasCtx.fill()
+}
+
+// 初始化语音Canvas
+const initAudioCanvas = () => {
+  console.log('speaker-voiceCanvas')
+  audioCanvas = document.getElementById('speaker-voiceCanvas')
+  audioCanvasCtx = audioCanvas.getContext('2d')
+
+  // // 设置Canvas尺寸
+  // canvas.width = canvas.clientWidth
+  // canvas.height = canvas.clientHeight
+  // 确保 DOM 渲染完成
+  nextTick(() => {
+    audioCanvas.width = audioCanvas.clientWidth || 300 // 设置默认值
+    audioCanvas.height = audioCanvas.clientHeight || 150
+  })
+}
+
 function initPlayer() {
   if (audioInterval) return // 防止重复启动
+
+  console.log('initPlayer')
+  // 初始化远程音频分析, 绑定分析器
+  initAudioCanvas()
+
   audioInterval = setInterval(async () => {
     if (playerQueue.value.length !== 0 && playerState.value === 0) {
       playerState.value = 1
+      isPlaying.value = true
       let msgItem = playerQueue.value.shift()
       let text = msgItem.dm.nlg
       // // 示例使用：当与NPC交互时
@@ -1304,12 +1520,56 @@ function initPlayer() {
         phonemesRef.value = lipsyncData.mouthCues
       }
 
+      // audioRef.value.src = audioUrl
+      // audioRef.value.load()
+
       audioRef.value = new Audio(audioUrl)
-      audioRef.value.play()
+      audioRef.value.crossOrigin = 'anonymous'
+      initRemoteAnalysis()
+
+      audioRef.value.addEventListener('loadedmetadata', () => {
+        console.log('音频时长:', audioRef.value.duration) // 检查是否获取到有效时长
+      })
+
+      audioRef.value.addEventListener('pause', () => {
+        console.log('意外暂停')
+      })
+
+      // 恢复音频上下文
+      if (remoteAudioContext.state === 'suspended') {
+        await remoteAudioContext.resume()
+      }
+
+      // 等待音频元数据加载
+      audioRef.value.addEventListener('error', (e) => {
+        console.error('音频加载失败:', e.target.error)
+      })
+
+      audioRef.value
+        .play()
+        .then(() => {
+          isPlaying.value = true
+          console.log('正在播放 start')
+          visualizeRemote()
+          console.log('正在播放 end')
+        })
+        .catch((err) => {
+          console.error('播放失败:', err)
+          // remoteStatus.value = '播放错误: ' + err.message
+        })
+
+      console.log(audioRef.value.muted)
+
+      // visualizeRemote()
+
       audioRef.value.addEventListener('ended', () => {
         // 当前播放结束
         playerState.value = 0
+        isPlaying.value = false
         console.log('now player end audioUrl:', audioUrl)
+        if (remoteAnimationId) {
+          cancelAnimationFrame(remoteAnimationId)
+        }
       })
     }
   }, 100)
@@ -1377,22 +1637,38 @@ onUnmounted(() => {
   border: 2px solid gold;
   border-radius: 10px;
   color: white;
-  padding: 20px;
+  padding: 5px;
   display: flex; /* 默认隐藏 */
   z-index: 1000;
   flex-direction: column;
 }
 
 .speaker {
+  flex: 1; /* 占据剩余空间的 1 份 */
   font-size: 1.2em;
   color: #ffd700;
   margin-bottom: 10px;
 }
 
 .message {
+  flex: 2; /* 同上 */
   font-size: 1.1em;
   line-height: 1.4;
   min-height: 30px;
+}
+
+.speaker-visualizer {
+  flex: 0 0 20%; /* 固定占30%高度，不伸缩 */
+}
+
+#speaker-voiceCanvas {
+  width: 100%;
+  height: 20px;
+  display: block;
+  margin: 0 auto;
+  border-radius: 1px;
+  background: rgba(0, 0, 0, 0.3);
+  border-radius: 5px;
 }
 
 .hint {
