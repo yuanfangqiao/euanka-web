@@ -1329,16 +1329,22 @@ const initRemoteAnalysis = () => {
 }
 
 // 远程播放可视化
-const visualizeRemote = () => {
+const visualizeRemote = (reset = false) => {
   // if (!isVisualizing.value) return
 
   // console.log('visualize')
 
   // 获取频率数据
-  remoteAnalyser.getByteFrequencyData(remoteDataArrayRef.value)
-  const isAllZero = remoteDataArrayRef.value.every((val) => val === 0)
-  if (!isAllZero) {
-    // console.log('!isAllZero')
+  if (!reset) {
+    remoteAnalyser.getByteFrequencyData(remoteDataArrayRef.value)
+    const isAllZero = remoteDataArrayRef.value.every((val) => val === 0)
+    if (!isAllZero) {
+      // console.log('!isAllZero')
+    }
+  } else {
+    // 清空频谱
+    const bufferLength = remoteAnalyser.frequencyBinCount
+    remoteDataArrayRef.value = new Uint8Array(bufferLength)
   }
 
   // 计算音量级别（0-100%）
@@ -1371,7 +1377,9 @@ const visualizeRemote = () => {
   drawAudioSpectrum()
 
   // 继续循环
-  remoteAnimationId = requestAnimationFrame(visualizeRemote)
+  if (!reset) {
+    remoteAnimationId = requestAnimationFrame(() => visualizeRemote(false))
+  }
 }
 
 // 绘制语音频谱（两边小中间大）
@@ -1550,7 +1558,7 @@ function initPlayer() {
         .then(() => {
           isPlaying.value = true
           console.log('正在播放 start')
-          visualizeRemote()
+          visualizeRemote(false)
           console.log('正在播放 end')
         })
         .catch((err) => {
@@ -1568,6 +1576,8 @@ function initPlayer() {
         isPlaying.value = false
         console.log('now player end audioUrl:', audioUrl)
         if (remoteAnimationId) {
+          // 重置远端音频可视化频谱，并关掉循环
+          visualizeRemote(true)
           cancelAnimationFrame(remoteAnimationId)
         }
       })
