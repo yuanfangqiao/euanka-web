@@ -31,6 +31,7 @@
             }"
             class="voice-btn"
             type="button"
+            v-show="false"
           >
             O {{ voiceButtonText }}
           </button>
@@ -189,7 +190,7 @@ function init() {
   const container = document.getElementById('container')
 
   // 示例使用：当与NPC交互时
-  showDialog('派蒙', '你好')
+  showDialog('派蒙', '你好，旅行者')
 
   // 在Three.js代码中添加控制逻辑
 
@@ -1182,6 +1183,9 @@ const processWsMessage = (msg) => {
     // this.setResult(JSON.parse(jsonData.nlg));
     let asr = jsonData.text
     // this.addChatMessage(asr, 'sent')
+    playerInput.value = jsonData.text
+  } else if (jsonData.topic == 'asr.result') {
+    playerInput.value = jsonData.text
   } else if (jsonData.topic == 'dm.result') {
     // this.setResult(JSON.parse(jsonData.nlg));
     let nlg = jsonData.dm.nlg
@@ -1713,14 +1717,16 @@ onUnmounted(() => {
   border-radius: 4px;
   color: white;
   font-size: 16px;
+  text-align: center; /* 新增：水平居中 */
 }
 
 .game-input:focus {
   flex: 1; /* 输入框占满剩余空间 */
   outline: 2px solid gold;
-  padding: 8px; /* 输入框内边距 */
+  padding: 5px 5px;
   border: 1px solid #ccc;
   border-radius: 4px;
+  text-align: center; /* 新增：水平居中 */
 }
 
 .main-visualizer {
