@@ -208,12 +208,12 @@ function init() {
   scene.background = new THREE.Color(0xa0a0a0)
   //scene.fog = new THREE.Fog(0xa0a0a0, 10, 50);
 
-  const hemiLight = new THREE.HemisphereLight(0xffffff, 0x8d8d8d, 3)
+  const hemiLight = new THREE.HemisphereLight(0xffffff, 0x8d8d8d, 1)
   hemiLight.position.set(0, 20, 0)
   scene.add(hemiLight)
 
   // 光照
-  const dirLight = new THREE.DirectionalLight(0xffffff, 3)
+  const dirLight = new THREE.DirectionalLight(0xffffff, 1)
   dirLight.position.set(5, 10, 10)
   dirLight.castShadow = true
   dirLight.shadow.camera.top = 2
@@ -228,6 +228,18 @@ function init() {
     new THREE.PlaneGeometry(100, 100),
     new THREE.MeshPhongMaterial({ color: 0xcbcbcb, depthWrite: false })
   )
+
+  // const mesh = new THREE.Mesh(
+  //   new THREE.PlaneGeometry(100, 100),
+  //   new THREE.MeshStandardMaterial({
+  //     color: 0xcbcbcb, // 与 Editor 默认颜色一致
+  //     roughness: 0.8, // 高粗糙度（哑光）
+  //     metalness: 0 // 非金属材质
+  //     // clearcoat: 0, // 禁用清漆层（默认值）
+  //     // clearcoatRoughness: 0 // 清漆粗糙度（默认值）
+  //   })
+  // )
+
   mesh.rotation.x = -Math.PI / 2
   mesh.receiveShadow = true
   scene.add(mesh)
@@ -1289,7 +1301,8 @@ function int16ArrayToBase64(pcmData: Int16Array): string {
 // }
 
 const apiClient = axios.create({
-  baseURL: 'http://192.168.0.104:3000', // 后端地址
+  // baseURL: 'http://192.168.0.104:3000', // 后端地址
+  baseURL: 'http://192.168.0.105:8380',
   withCredentials: true, // 携带 Cookie
   headers: {
     'Content-Type': 'application/json'
@@ -1298,12 +1311,14 @@ const apiClient = axios.create({
 
 const sendAudioData = async (audioBase64) => {
   try {
-    const response = await apiClient.post('/api/lip-sync', {
+    // const response = await apiClient.post('/api/lip-sync', {
+    const response = await apiClient.post('/inference', {
       audioPayload: audioBase64
     })
     return response.data
   } catch (error) {
     console.error('CORS Error:', error.response?.headers)
+    console.error('CORS Error:', error)
     throw error
   }
 }
@@ -1544,7 +1559,7 @@ function initPlayer() {
       })
 
       audioRef.value.addEventListener('pause', () => {
-        console.log('意外暂停')
+        // console.log('意外暂停')
       })
 
       // 恢复音频上下文
@@ -1572,7 +1587,7 @@ function initPlayer() {
 
       console.log(audioRef.value.muted)
 
-      // visualizeRemote()
+      visualizeRemote()
 
       audioRef.value.addEventListener('ended', () => {
         // 当前播放结束
