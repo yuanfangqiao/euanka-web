@@ -1027,8 +1027,8 @@ function useFrame() {
   const appliedMorphTargets: any[] = []
   if (phonemesRef.value && playerState.value == 1) {
     let currentTime = audioRef.value.currentTime
-    for (let i = 0; i < phonemesRef.value.mouthCues.length; i++) {
-      const mouthCue = phonemesRef.value.mouthCues[i]
+    for (let i = 0; i < phonemesRef.value.mouth_cues.length; i++) {
+      const mouthCue = phonemesRef.value.mouth_cues[i]
       if (currentTime >= mouthCue.start && currentTime <= mouthCue.end) {
         console.log('current mouth id', mouthCue.value)
         appliedMorphTargets.push(lipsyncMouthMapping[mouthCue.value])
@@ -1309,11 +1309,13 @@ const apiClient = axios.create({
   }
 })
 
+
 const sendAudioData = async (audioBase64) => {
   try {
     // const response = await apiClient.post('/api/lip-sync', {
     const response = await apiClient.post('/inference', {
-      audioPayload: audioBase64
+      request_id: crypto.randomUUID(),
+      audio: audioBase64
     })
     return response.data
   } catch (error) {
@@ -1542,9 +1544,9 @@ function initPlayer() {
       const audioBase64 = int16ArrayToBase64(pcmData)
       let lipsyncData = await sendAudioData(audioBase64)
       console.log('init player lipsyncData', lipsyncData)
-      if (lipsyncData?.mouthCues?.mouthCues && lipsyncData.mouthCues.mouthCues.length > 0) {
+      if (lipsyncData?.data?.mouth_cues && lipsyncData.data.mouth_cues.length > 0) {
         // 安全访问
-        phonemesRef.value = lipsyncData.mouthCues
+        phonemesRef.value = lipsyncData.data
       }
 
       // audioRef.value.src = audioUrl
