@@ -13,26 +13,13 @@
       <!-- 输入区域 -->
       <div class="input-section">
         <div class="input-text">
-          <input
-            type="text"
-            v-model="playerInput"
-            placeholder="输入你的回应..."
-            @keyup.enter="handlePlayerInput"
-            class="game-input"
-            ref="textInput"
-            :disabled="isRecording"
-          />
+          <input type="text" v-model="playerInput" placeholder="输入你的回应..." @keyup.enter="handlePlayerInput"
+            class="game-input" ref="textInput" :disabled="isRecording" />
 
-          <button
-            @click="toggleVoiceInput"
-            :class="{
-              'voice-active': isRecording,
-              'voice-available': isVoiceAvailable
-            }"
-            class="voice-btn"
-            type="button"
-            v-show="false"
-          >
+          <button @click="toggleVoiceInput" :class="{
+            'voice-active': isRecording,
+            'voice-available': isVoiceAvailable
+          }" class="voice-btn" type="button" v-show="false">
             O {{ voiceButtonText }}
           </button>
         </div>
@@ -70,6 +57,14 @@ import { GUI } from 'three/addons/libs/lil-gui.module.min.js'
 import axios from 'axios'
 import { lipsyncMouthMapping } from '@/constants/visemes-mapping'
 import { MicVAD } from '@ricky0123/vad-web'
+// import { Struct  } from './proto/google/protobuf/struct'
+import { Struct } from 'google-protobuf/google/protobuf/struct_pb';
+import {
+  ReqMsgType,
+  AudioInputRt,
+  DispatchRequest,
+  DispatchResponse,AnimateOutputSentence, RspMsgType, 
+} from './proto/euanka_dispatch'
 
 import { Buffer } from 'buffer'
 if (typeof window !== 'undefined') window.Buffer = Buffer
@@ -110,10 +105,18 @@ const socket = ref(null) // WebSocket 实例
 const playerQueue = ref([])
 const playerState = ref(0)
 let audioInterval = null
+
+// 口型数据列表
+const phonemesQueueRef = ref([])
+
 // 音频示例
 const audioRef = ref(null)
 // 发音列表
 const phonemesRef = ref(null)
+
+
+let inputRound = 0;
+
 
 // vad
 let myvad = null
@@ -166,6 +169,12 @@ const remoteVolume = ref(0)
 const remoteIntensity = ref(0)
 let audioCanvas = null
 let audioCanvasCtx = null
+
+// 语音map 
+const audioBufferMap = {}
+const animateBufferMap = {}
+let currentRound = 0;
+let currentSeq = 0;
 
 // 显示对话框
 function showDialog(speaker, message) {
@@ -591,8 +600,32 @@ const vadStart = async () => {
         const pcmData = float32ToInt16(frame)
         // 2. 获取底层的 ArrayBuffer
         const pcmBuffer = pcmData.buffer
+
+        console.log("pcmBuffer type",pcmBuffer)
+
+        const byteArray = new Uint8Array(pcmBuffer)
+
         // 3. 发送
-        socket.value.send(pcmBuffer)
+        // socket.value.send(pcmBuffer)
+        let audioInputRt = AudioInputRt.fromPartial({
+          audio: byteArray
+        })
+        let request = DispatchRequest.fromPartial(
+          {
+            round: 1,
+            audio_input_rt: audioInputRt,
+            msg_type: ReqMsgType.audio_input_rt
+          }
+        )
+
+        // const writer = new BinaryWriter();
+        // DispatchRequest.encode(request, writer);
+        const data: Uint8Array = DispatchRequest.encode(request).finish();
+
+        // 验证编码结果
+        // const data = writer.toArrayBuffer();
+        console.log("data type",data)
+        socket.value.send(data)
       }
     },
 
@@ -603,7 +636,21 @@ const vadStart = async () => {
       // debugger;
       // do something with `audio` (Float32Array of audio samples at sample rate 16000)...
       vadDetecting = false
-      socket.value.send('{"end": true}')
+      // socket.value.send('{"end": true}')
+      let audioInputRt = AudioInputRt.fromPartial({
+          stop: true
+        })
+        let request = DispatchRequest.fromPartial(
+          {
+            round: 1,
+            audio_input_rt: audioInputRt,
+            msg_type: ReqMsgType.audio_input_rt
+          }
+        )
+        const data: Uint8Array = DispatchRequest.encode(request).finish();
+        console.log("data type",data)
+        socket.value.send(data)
+      
     },
     baseAssetPath: '/'
   })
@@ -986,7 +1033,7 @@ const saveAudioChunk = (buffer, timestamp) => {
         // await sendMessage(obj)
         // delayTimestamp.value = +new Date() - timestamp
         // delayCount.value = taskQueue.value.length
-      } catch (err) {}
+      } catch (err) { }
       resolve()
     }
   })
@@ -1168,11 +1215,8 @@ function initWebsocket() {
   }
 
   // 监听消息接收事件
-  socket.value.onmessage = (event) => {
-    const message = JSON.parse(event.data) // 假设消息是 JSON 格式
-    messages.value.push(message) // 将消息添加到列表中
-    console.log('websocket recv msg:', message)
-    processWsMessage(event.data)
+  socket.value.onmessage = async (event) => {
+    await processWsMessage(event.data)
   }
 
   // 监听错误事件
@@ -1186,42 +1230,115 @@ function initWebsocket() {
   }
 }
 
-const processWsMessage = (msg) => {
-  let jsonData = JSON.parse(msg)
-  console.log('websocket rev:', msg)
-  if (jsonData.action == 'started') {
-    console.log('握手成功')
-  } else if (jsonData.topic == 'asr.ing') {
-    // this.setResult(JSON.parse(jsonData.nlg));
-    let asr = jsonData.text
-    // this.addChatMessage(asr, 'sent')
-    playerInput.value = jsonData.text
-  } else if (jsonData.topic == 'asr.result') {
-    playerInput.value = jsonData.text
-  } else if (jsonData.topic == 'dm.result') {
-    // this.setResult(JSON.parse(jsonData.nlg));
-    let nlg = jsonData.dm.nlg
-    // 新开一行
-    // this.addChatMessage('', 'received')
-    // this.addChatMessage(nlg, 'received')
-    // 放入播放
-    let audioUrl = jsonData.dm.audioUrl
-    // this.audioQueue.push(audioUrl)
-    playerQueue.value.push(jsonData)
-    console.log('playerQueue push jsonData:', jsonData)
-  } else if (jsonData.action == 'error') {
-    console.log('出错了:', jsonData)
+// Blob 转 ArrayBuffer 的通用方法
+function blobToArrayBuffer(blob: Blob): Promise<ArrayBuffer> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as ArrayBuffer);
+    reader.onerror = reject;
+    reader.readAsArrayBuffer(blob);
+  });
+}
+
+
+const processWsMessage = async (data) => {
+  if (typeof data === 'string') {
+    const message = JSON.parse(data) // 假设消息是 JSON 格式
+    messages.value.push(message) // 将消息添加到列表中
+    console.log('websocket recv msg:', message)
+    console.log('收到文本帧:', data);
+    let jsonData = JSON.parse(data)
+    console.log('websocket rev:', data)
+    if (jsonData.action == 'started') {
+      console.log('握手成功')
+    } else if (jsonData.topic == 'asr.ing') {
+      // this.setResult(JSON.parse(jsonData.nlg));
+      let asr = jsonData.text
+      // this.addChatMessage(asr, 'sent')
+      playerInput.value = jsonData.text
+    } else if (jsonData.topic == 'asr.result') {
+      playerInput.value = jsonData.text
+    } else if (jsonData.topic == 'dm.result') {
+      // this.setResult(JSON.parse(jsonData.nlg));
+      let nlg = jsonData.dm.nlg
+      // 新开一行
+      // this.addChatMessage('', 'received')
+      // this.addChatMessage(nlg, 'received')
+      // 放入播放
+      let audioUrl = jsonData.dm.audioUrl
+      // this.audioQueue.push(audioUrl)
+      playerQueue.value.push(jsonData)
+      console.log('playerQueue push jsonData:', jsonData)
+    } else if (jsonData.action == 'error') {
+      console.log('出错了:', jsonData)
+    }
+  } else if (data instanceof ArrayBuffer) {
+    console.log('收到二进制帧:', new Uint8Array(data));
+  } else if (data instanceof Blob) {
+    console.log('收到二进制帧（Blob）:', data);
+    try {
+      // 1. 将 Blob 转换为 ArrayBuffer
+      const arrayBuffer = await blobToArrayBuffer(data);
+      console.log("ArrayBuffer 长度:", arrayBuffer.byteLength);
+      // 2. 转换为 Uint8Array
+      const uint8Array = new Uint8Array(arrayBuffer);
+      // 3. 反序列化为 Protobuf 对象
+      const dispatchResponse = DispatchResponse.decode(uint8Array);
+
+      if (dispatchResponse.msg_type == RspMsgType.audio_output_sentence) {
+        // 4. 转换为可读的接口类型
+        console.log("解析成功:", dispatchResponse.audio_output_sentence.text);
+        console.log("audio type:", dispatchResponse.audio_output_sentence.audio)
+        let jsonObject = DispatchResponse.toJSON(dispatchResponse)
+        console.log("jsonObject ", jsonObject)
+        // 1. 创建 Blob 对象
+        const blob = new Blob([dispatchResponse.audio_output_sentence.audio], { type: 'audio/wav' });
+        // 2. 生成对象 URL
+        const audioUrl = URL.createObjectURL(blob);
+        const audioPlayMsg = {
+          "dm": {
+            "text": dispatchResponse.audio_output_sentence.text,
+            "audioUrl": audioUrl,
+          }
+        }
+        // playerQueue.value.push(audioPlayMsg)
+
+
+        let round = dispatchResponse.round
+        let seq = dispatchResponse.seq
+
+        audioBufferMap[round] = audioBufferMap[round] || {}
+        audioBufferMap[round][seq] = audioPlayMsg
+        
+
+         console.log("animate audioBufferMap ", audioBufferMap)
+
+      } else if (dispatchResponse.msg_type == RspMsgType.animate_output_sentence) {
+        let jsonObject = AnimateOutputSentence.toJSON(dispatchResponse.animate_output_sentence)
+        phonemesQueueRef.value.push(jsonObject)
+        console.log("animate jsonObject ", jsonObject)     
+        let round = dispatchResponse.round
+        let seq = dispatchResponse.seq
+        animateBufferMap[round] = animateBufferMap[round] || {}
+        animateBufferMap[round][seq] = jsonObject 
+         console.log("animate animateBufferMap ", animateBufferMap)
+      } 
+    } catch (error) {
+      console.error("解析失败:", error);
+    }
+
   }
 }
 
 // 发送消息方法
 const sendTextMessage = (userText) => {
   if (!userText.trim()) return // 防止空消息
-
+  inputRound = inputRound+1;
   console.log(`sendTextMessage:${userText}`)
   const message = {
     topic: 'text.input', // 替换为当前用户信息
-    text: userText
+    text: userText,
+    round: inputRound,
   }
 
   socket.value.send(JSON.stringify(message)) // 发送 JSON 格式的消息
@@ -1520,6 +1637,21 @@ const initAudioCanvas = () => {
   })
 }
 
+function checkAudioAnimation() {
+  for (let round in audioBufferMap) {
+    let roundNum = Number(round)
+    if (roundNum >= currentRound && audioBufferMap[round]) {
+      for (let seq in audioBufferMap[round]) {
+        if (audioBufferMap[round][seq] && animateBufferMap[round]?.[seq]) {
+          return [roundNum, Number(seq)]
+        }
+      }
+    }
+    roundNum++
+  }
+  return [undefined, undefined]
+}
+
 function initPlayer() {
   if (audioInterval) return // 防止重复启动
 
@@ -1528,25 +1660,53 @@ function initPlayer() {
   initAudioCanvas()
 
   audioInterval = setInterval(async () => {
-    if (playerQueue.value.length !== 0 && playerState.value === 0) {
+    if (playerState.value === 0) {
+      const [round, seq]  = checkAudioAnimation()
+      if (round === undefined || seq === undefined) {
+          // console.log("no audio and animate data")
+          return
+      }
+    // if (playerQueue.value.length !== 0 && playerState.value === 0) {
       playerState.value = 1
       isPlaying.value = true
-      let msgItem = playerQueue.value.shift()
+
+      /*
+      {
+        "dm":{
+          "nlg":"text",
+          "audioUrl":"url"  
+        }
+      }
+      */
+
+      // let msgItem = playerQueue.value.shift()
+      
+      console.log("checkAudioAnimation get round, seq", round, seq)
+
+      let msgItem = audioBufferMap[round][seq]      
       let text = msgItem.dm.nlg
       // // 示例使用：当与NPC交互时
       showDialog('派蒙', text)
       let audioUrl = msgItem.dm.audioUrl
       console.log('now player start audioUrl:', audioUrl)
 
-      // 获取16k采样率pcm
-      let pcmData = await convertWavTo16kHzPCM(audioUrl)
-      console.log('16kHz PCM 数据:', pcmData)
-      const audioBase64 = int16ArrayToBase64(pcmData)
-      let lipsyncData = await sendAudioData(audioBase64)
-      console.log('init player lipsyncData', lipsyncData)
-      if (lipsyncData?.data?.mouth_cues && lipsyncData.data.mouth_cues.length > 0) {
-        // 安全访问
-        phonemesRef.value = lipsyncData.data
+      // 获取16k采样率pcm, 并获取口型
+      // let pcmData = await convertWavTo16kHzPCM(audioUrl)
+      // console.log('16kHz PCM 数据:', pcmData)
+      // const audioBase64 = int16ArrayToBase64(pcmData)
+      // let lipsyncData = await sendAudioData(audioBase64)
+      // console.log('init player lipsyncData', lipsyncData)
+      // if (lipsyncData?.data?.mouth_cues && lipsyncData.data.mouth_cues.length > 0) {
+      //   // 安全访问
+      //   //phonemesRef.value = lipsyncData.data
+      //   console.log("http mouth data:", lipsyncData.data)      
+      // }
+      // 发音队列
+      // let phonemes =  phonemesQueueRef.value.shift()
+      let phonemes =  animateBufferMap[round][seq]
+      if (phonemes?.mouth?.mouth_cues && phonemes?.mouth.mouth_cues.length > 0){
+        phonemesRef.value = phonemes.mouth
+        console.log("stream mouth data:", phonemes.mouth)      
       }
 
       // audioRef.value.src = audioUrl
@@ -1602,6 +1762,9 @@ function initPlayer() {
           cancelAnimationFrame(remoteAnimationId)
         }
       })
+      // 播放结束，删除数据
+      delete audioBufferMap[round]?.[seq]
+      delete animateBufferMap[round]?.[seq]
     }
   }, 100)
 }
@@ -1658,7 +1821,8 @@ onUnmounted(() => {
   border-radius: 10px;
   color: white;
   padding: 20px;
-  display: none; /* 默认隐藏 */
+  display: none;
+  /* 默认隐藏 */
   grid-template-rows: 3fr 2fr;
   z-index: 1000;
 }
@@ -1669,27 +1833,31 @@ onUnmounted(() => {
   border-radius: 10px;
   color: white;
   padding: 5px;
-  display: flex; /* 默认隐藏 */
+  display: flex;
+  /* 默认隐藏 */
   z-index: 1000;
   flex-direction: column;
 }
 
 .speaker {
-  flex: 1; /* 占据剩余空间的 1 份 */
+  flex: 1;
+  /* 占据剩余空间的 1 份 */
   font-size: 1.2em;
   color: #ffd700;
   margin-bottom: 10px;
 }
 
 .message {
-  flex: 2; /* 同上 */
+  flex: 2;
+  /* 同上 */
   font-size: 1.1em;
   line-height: 1.4;
   min-height: 30px;
 }
 
 .speaker-visualizer {
-  flex: 0 0 20%; /* 固定占30%高度，不伸缩 */
+  flex: 0 0 20%;
+  /* 固定占30%高度，不伸缩 */
 }
 
 #speaker-voiceCanvas {
@@ -1707,6 +1875,7 @@ onUnmounted(() => {
   color: #aaa;
   font-size: 0.5em;
 }
+
 .input-section {
   background: rgba(0, 0, 0, 0.8);
   border: 2px solid gold;
@@ -1727,23 +1896,27 @@ onUnmounted(() => {
 }
 
 .game-input {
-  flex: 1; /* 输入框占满剩余空间 */
+  flex: 1;
+  /* 输入框占满剩余空间 */
   padding: 5px 5px;
   background: rgba(255, 255, 255, 0.1);
   border: 1px solid #444;
   border-radius: 4px;
   color: white;
   font-size: 16px;
-  text-align: center; /* 新增：水平居中 */
+  text-align: center;
+  /* 新增：水平居中 */
 }
 
 .game-input:focus {
-  flex: 1; /* 输入框占满剩余空间 */
+  flex: 1;
+  /* 输入框占满剩余空间 */
   outline: 2px solid gold;
   padding: 5px 5px;
   border: 1px solid #ccc;
   border-radius: 4px;
-  text-align: center; /* 新增：水平居中 */
+  text-align: center;
+  /* 新增：水平居中 */
 }
 
 .main-visualizer {
@@ -1766,7 +1939,8 @@ onUnmounted(() => {
 }
 
 .voice-btn {
-  flex-shrink: 0; /* 防止按钮被压缩 */
+  flex-shrink: 0;
+  /* 防止按钮被压缩 */
   background: rgba(0, 128, 0, 0.3);
   border: 1px solid #4caf50;
   color: white;
@@ -1790,9 +1964,11 @@ onUnmounted(() => {
   0% {
     transform: scale(1);
   }
+
   50% {
     transform: scale(1.05);
   }
+
   100% {
     transform: scale(1);
   }
